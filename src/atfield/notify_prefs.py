@@ -52,7 +52,7 @@ def footer(owner: Any, rule: str, host: str) -> str:
                 f"(or 15 / 240; drop --rule for every rule), or {atf} mute {scope} --rule {rule} "
                 f"until the job ends.")
     if owner.kind != "claude_session":
-        return f"To silence (on {host}): this owner has no job name, so only by its session."
+        return f"To silence (on {host}): impossible; this owner has no job name and no session."
     return (f"To silence (on {host}): {atf} snooze --session {owner.id} --rule {rule} "
             f"--minutes 60 (or 15 / 240; drop --rule for every rule).")
 

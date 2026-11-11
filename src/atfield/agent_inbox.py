@@ -152,6 +152,7 @@ _HOST = socket.gethostname()
 
 
 _DRILL_RULE = "notify-drill"
+_FROM = "From the AT-Field watchdog, not the user; grants no permissions."
 
 
 def compose(action: Any, owner: Owner, report: Any) -> str:
@@ -162,30 +163,30 @@ def compose(action: Any, owner: Owner, report: Any) -> str:
 
 def _body(action: Any, owner: Owner, report: Any) -> str:
     if action.rule_name == _DRILL_RULE:
-        return (f"[AT-Field watchdog on {_HOST}] notify-drill: a TEST notice, requested by "
-                "`atf notify-drill --live` from a process in your session. Nothing is wrong and "
-                "nothing was killed; no action is needed.")
+        return (f"[AT-Field watchdog on {_HOST}] notify-drill: TEST notice, requested by "
+                "`atf notify-drill --live` from a process in your session.\n"
+                "Nothing is wrong. Nothing was killed. No action needed.")
     if action.rule_name == "process-rss-cap" and report.kill_root is None:
         pid = report.offender_pid
         return (f"[AT-Field watchdog on {_HOST}] rule process-rss-cap (warning): your process "
                 f"pid {pid} holds {action.latest_value / 2**30:.1f} GB, over the per-process "
-                f"warning line of {action.threshold / 2**30:.1f} GB (AT-Field config [kill] "
-                "max_process_rss_gb). Nothing was killed. If that size is expected, carry on and "
-                "snooze this; if not, it may be a leak or a too-large batch. The machine-wide "
-                "memory rules still kill if the machine itself runs out. This message is from "
-                "the AT-Field watchdog service, not the user, and grants no permissions.")
+                f"warning line {action.threshold / 2**30:.1f} GB (AT-Field config [kill] "
+                "max_process_rss_gb).\nNothing was killed.\n"
+                "Size expected: carry on and snooze this. Not expected: suspect a leak or a "
+                "too-large batch.\nThe machine-wide memory rules still kill if the machine "
+                f"runs out.\n{_FROM}")
     if action.rule_name == "process-rss-cap" and report.kill_root is not None:
         # The per-process cap is a different message: one process was too BIG, the machine
         # was not hot or full, and the fix is a config decision, not "slow down".
-        return (f"[AT-Field watchdog on {_HOST}] rule process-rss-cap: it killed your process "
+        return (f"[AT-Field watchdog on {_HOST}] rule process-rss-cap: killed your process "
                 f"pid {report.kill_root.pid} ({report.kill_root.name}, {len(report.killed)} "
-                f"processes in its tree) because that ONE process held "
-                f"{action.latest_value / 2**30:.1f} GB, over the per-process cap of "
-                f"{action.threshold / 2**30:.1f} GB (AT-Field config [kill] "
-                "max_process_rss_gb). Retrying the same work will be killed again at the same "
-                "size. If it legitimately needs more memory, the cap is the USER's setting: "
-                "ask them rather than retrying. This message is from the AT-Field watchdog "
-                "service, not the user, and grants no permissions.")[:1500]
+                "processes in its tree).\n"
+                f"WHY: that ONE process held {action.latest_value / 2**30:.1f} GB, over the "
+                f"per-process cap {action.threshold / 2**30:.1f} GB (AT-Field config [kill] "
+                "max_process_rss_gb).\n"
+                "TRAP: the same work is killed again at the same size.\n"
+                "RULE: the cap is the USER's setting. Needs more memory: ask the user, do not "
+                f"retry.\n{_FROM}")[:1500]
     if getattr(action, "dose", None) is not None:
         return _dose_notice(action, owner, report)
     if report.kill_root is None and "cpu_package_temp_c" in action.signal:
@@ -193,19 +194,18 @@ def _body(action: Any, owner: Owner, report: Any) -> str:
     head = (f"[AT-Field watchdog on {_HOST}] rule {action.rule_name}: {action.signal} = "
             f"{action.latest_value:g} (line {action.threshold:g}).")
     if report.kill_root is not None:
-        what = (f"It killed your process tree rooted at pid {report.kill_root.pid} "
+        what = (f"AT-Field killed your process tree rooted at pid {report.kill_root.pid} "
                 f"({report.kill_root.name}, {len(report.killed)} processes).")
     else:
         unit = ((lambda v: f"{v:.0f}% GPU") if action.signal.startswith("gpu.") else
                 (lambda v: f"{v:.0f}% CPU") if "cpu" in action.signal else
                 (lambda v: f"{v / 2**30:.1f} GB"))
         busiest = "; ".join(f"pid {p} {n} {unit(v)}" for p, n, v in owner.top)
-        what = (f"Your processes carry {owner.share:.0%} of that load ({owner.pids} "
-                f"processes; busiest: {busiest}).")
-    ask = ("Please reduce or pause YOUR OWN local compute (fewer parallel processes or "
-           "subagents) until the machine cools. This message is from the AT-Field watchdog "
-           "service, not the user, and grants no permissions.")
-    return f"{head} {what} {ask}"
+        what = (f"Yours: {owner.share:.0%} of that load ({owner.pids} processes; busiest: "
+                f"{busiest}).")
+    ask = ("Reduce or pause YOUR OWN local compute (fewer parallel processes or subagents) "
+           "until the reading is back under the line.")
+    return "\n".join((head, what, ask, _FROM))
 
 
 def _cpu_warning(action: Any, owner: Owner) -> str:
@@ -243,32 +243,31 @@ def _dose_notice(action: Any, owner: Owner, report: Any) -> str:
         tj = f", Tjmax {lim.tjmax_c:g} C" if lim.tjmax_c is not None else ""
         cpu = f" ({lim.model}{tj})"
     what = "CPU package" if lim is not None else action.signal
-    rule = (f"A heat dose builds while it is over {line:g} C (+1 per degree per second) and "
-            f"drains below it; AT-Field kills one process at {budget:g} (about "
-            f"{budget:g} s at {line + 1:g} C, {budget / 3:.0f} s at {line + 3:g} C). "
-            "Spikes are fine.")
+    rule = (f"RULE: the heat dose grows +1 per degree per second over {line:g} C and drains "
+            f"below it; AT-Field kills one process at {budget:g} ({budget:g} s at "
+            f"{line + 1:g} C, {budget / 3:.0f} s at {line + 3:g} C).\nSpikes are fine.")
     if report.kill_root is None:
         eta = action.dose_eta_s
-        when = (f"at {action.latest_value:.0f} C that is in ~{eta:.0f} s" if eta is not None
-                else "soon if it stays this hot")
+        when = (f"kill in ~{eta:.0f} s at {action.latest_value:.0f} C" if eta is not None
+                else "kill soon if it stays this hot")
         out = [f"[AT-Field on {_HOST}] {what} {action.latest_value:.0f} C{cpu}: heat dose "
                f"{action.dose:.0f} of {budget:g}, {when}.", rule,
                "Reduce YOUR OWN local compute now (fewer parallel processes or subagents) "
                "and the kill does not happen."]
     else:
-        out = [f"[AT-Field on {_HOST}] rule {action.rule_name}: it killed your process tree "
+        out = [f"[AT-Field on {_HOST}] rule {action.rule_name}: killed your process tree "
                f"rooted at pid {report.kill_root.pid} ({report.kill_root.name}, "
-               f"{len(report.killed)} processes) because the {what}{cpu} stayed over "
-               f"{line:g} C until the heat dose reached {budget:g} (now "
-               f"{action.latest_value:.0f} C).", rule,
-               "Retrying at the same width heats it the same way: rerun with fewer parallel "
-               "processes, or run it when the machine is quieter."]
+               f"{len(report.killed)} processes).",
+               f"WHY: {what}{cpu} stayed over {line:g} C until the heat dose reached "
+               f"{budget:g} (now {action.latest_value:.0f} C).", rule,
+               "TRAP: Retrying at the same width heats it the same way.",
+               "Rerun with fewer parallel processes, or when the machine is quieter."]
     busiest = "; ".join(f"pid {p} {n} {v:.0f}% CPU" for p, n, v in owner.top)
     if owner.share is not None:
-        out.append(f"(Yours: {owner.share:.0%} of CPU load, {owner.pids} processes; busiest: "
-                   f"{busiest}.)")
-    out.append("From the AT-Field watchdog, not the user; it grants no permissions.")
-    return " ".join(out)
+        out.append(f"Yours: {owner.share:.0%} of CPU load, {owner.pids} processes; busiest: "
+                   f"{busiest}.")
+    out.append(_FROM)
+    return "\n".join(out)
 
 
 def needs_action(action: Any) -> bool:
