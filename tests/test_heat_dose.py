@@ -191,7 +191,23 @@ def test_the_kill_says_it_was_sustained_and_that_a_retry_heats_again():
                      killed=(KilledProcess(root, "terminate", False),))
     body = agent_inbox._body(k, _owner(), rep)
     assert "killed your process tree rooted at pid 4242" in body
-    assert "heat dose reached 300" in body and "Retrying at the same width" in body
+    assert "heat dose reached 300" in body and "retrying at the same width" in body
+
+
+def test_a_gpu_dose_warning_labels_the_owners_load_gpu_not_cpu():
+    # Owners of a gpu.* rule are ranked on measured GPU use (actuator.offender_axis), so the
+    # "Yours" line must say GPU; it said "% of CPU load ... 640% CPU" until 2026-11-11.
+    rule = {"name": "gpu-core-hot", "signal": "gpu.0.core_temp_c", "threshold": 87.0,
+            "window_s": 20, "action": "kill", "dose_budget": 300.0}
+    eng = PolicyEngine(_cfg(rule), available_signals={rule["signal"]})
+    acts = []
+    for t in range(60):
+        acts += eng.tick({rule["signal"]: Sample(90.0, t * NS, "test", "celsius")},
+                         now_ns=t * NS)
+    w = next(a for a in acts if a.kind == "log" and a.notify)
+    body = agent_inbox._body(w, _owner(), KillReport(action=w, offender_pid=None, kill_root=None))
+    assert "Yours: 80% of GPU load, 12 processes; busiest: pid 101 python.exe 640% GPU." in body
+    assert "CPU" not in body
 
 
 def test_the_window_warning_under_a_dose_rule_does_not_also_message_agents():

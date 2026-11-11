@@ -130,6 +130,18 @@ def test_a_workers_payload_carries_the_job_silence_command(tmp_path, monkeypatch
         "handgap-v2 --rule cpu-pkg-warm until the job ends.")
 
 
+@pytest.mark.parametrize("owner", [ai.Owner("unattributed", "-"),
+                                   ai.Owner("kiroshi_worker", "DEMETER-4c030c")])
+def test_an_owner_no_pref_can_match_is_told_silencing_is_impossible(tmp_path, owner):
+    # No job and no session: match() can never return a pref, so no command would silence it.
+    prefs = prefs_at(tmp_path)
+    prefs.snooze(session="aaaaaaaa", minutes=60)
+    prefs.mute(job="handgap-v2")
+    assert prefs.match(owner, "cpu-pkg-warm") is None
+    assert np_.footer(owner, "cpu-pkg-warm", "CHRONOS") == (
+        "To silence (on CHRONOS): impossible; this owner has no job name and no session.")
+
+
 def test_a_suppressed_kill_still_kills_and_is_recorded_suppressed(tmp_path, monkeypatch, clock):
     prefs_at(tmp_path).snooze(session="bbbbbbbb", minutes=60, by="session bbbbbbbb")
     procs = procs_incident()

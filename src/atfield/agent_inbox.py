@@ -197,9 +197,7 @@ def _body(action: Any, owner: Owner, report: Any) -> str:
         what = (f"AT-Field killed your process tree rooted at pid {report.kill_root.pid} "
                 f"({report.kill_root.name}, {len(report.killed)} processes).")
     else:
-        unit = ((lambda v: f"{v:.0f}% GPU") if action.signal.startswith("gpu.") else
-                (lambda v: f"{v:.0f}% CPU") if "cpu" in action.signal else
-                (lambda v: f"{v / 2**30:.1f} GB"))
+        unit = _unit(action.signal)[1]
         busiest = "; ".join(f"pid {p} {n} {unit(v)}" for p, n, v in owner.top)
         what = (f"Yours: {owner.share:.0%} of that load ({owner.pids} processes; busiest: "
                 f"{busiest}).")
@@ -220,16 +218,29 @@ def _cpu_warning(action: Any, owner: Owner) -> str:
            f"{win} mean ({lim.model}, {tj})."]
     line = target if target is not None else kill
     if target is not None:
-        out.append(f"Target: average <= {target:g} C; spikes above are fine.")
+        out += [f"Target: average <= {target:g} C.", "Spikes above it are fine."]
     elif kill is not None:
         out.append(f"AT-Field kills at a sustained {kill:g} C.")
     if line is not None and mean > line:   # under it, needs_action() sends nothing at all
         out.append(f"Average is over {line:g} C: reduce YOUR OWN local compute (fewer parallel "
                    "processes or subagents).")
-    busiest = "; ".join(f"pid {p} {n} {v:.0f}% CPU" for p, n, v in owner.top)
-    out.append(f"(Yours: {owner.share:.0%} of CPU load, {owner.pids} processes; busiest: "
-               f"{busiest}.) From the AT-Field watchdog, not the user.")
-    return " ".join(out)
+    out += [_yours(owner, action.signal), _FROM]
+    return "\n".join(out)
+
+
+def _unit(signal: str) -> tuple[str, Callable[[float], str]]:
+    """The axis owners were ranked on (mirrors actuator.offender_axis): gpu.* = GPU %."""
+    if signal.startswith("gpu."):
+        return "GPU", lambda v: f"{v:.0f}% GPU"
+    if "cpu" in signal:
+        return "CPU", lambda v: f"{v:.0f}% CPU"
+    return "memory", lambda v: f"{v / 2**30:.1f} GB"
+
+
+def _yours(owner: Owner, signal: str) -> str:
+    axis, fmt = _unit(signal)
+    busiest = "; ".join(f"pid {p} {n} {fmt(v)}" for p, n, v in owner.top)
+    return f"Yours: {owner.share:.0%} of {axis} load, {owner.pids} processes; busiest: {busiest}."
 
 
 def _dose_notice(action: Any, owner: Owner, report: Any) -> str:
@@ -243,9 +254,10 @@ def _dose_notice(action: Any, owner: Owner, report: Any) -> str:
         tj = f", Tjmax {lim.tjmax_c:g} C" if lim.tjmax_c is not None else ""
         cpu = f" ({lim.model}{tj})"
     what = "CPU package" if lim is not None else action.signal
-    rule = (f"RULE: the heat dose grows +1 per degree per second over {line:g} C and drains "
-            f"below it; AT-Field kills one process at {budget:g} ({budget:g} s at "
-            f"{line + 1:g} C, {budget / 3:.0f} s at {line + 3:g} C).\nSpikes are fine.")
+    rule = (f"RULE: the heat dose grows +1 per degree per second over {line:g} C.\n"
+            "It drains below that line.\n"
+            f"AT-Field kills one process at {budget:g} ({budget:g} s at {line + 1:g} C, "
+            f"{budget / 3:.0f} s at {line + 3:g} C).\nSpikes are fine.")
     if report.kill_root is None:
         eta = action.dose_eta_s
         when = (f"kill in ~{eta:.0f} s at {action.latest_value:.0f} C" if eta is not None
@@ -260,12 +272,10 @@ def _dose_notice(action: Any, owner: Owner, report: Any) -> str:
                f"{len(report.killed)} processes).",
                f"WHY: {what}{cpu} stayed over {line:g} C until the heat dose reached "
                f"{budget:g} (now {action.latest_value:.0f} C).", rule,
-               "TRAP: Retrying at the same width heats it the same way.",
+               "TRAP: retrying at the same width heats it the same way.",
                "Rerun with fewer parallel processes, or when the machine is quieter."]
-    busiest = "; ".join(f"pid {p} {n} {v:.0f}% CPU" for p, n, v in owner.top)
     if owner.share is not None:
-        out.append(f"Yours: {owner.share:.0%} of CPU load, {owner.pids} processes; busiest: "
-                   f"{busiest}.")
+        out.append(_yours(owner, action.signal))
     out.append(_FROM)
     return "\n".join(out)
 

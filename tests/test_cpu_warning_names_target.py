@@ -85,7 +85,7 @@ def test_over_the_average_target_asks_to_reduce(host):
 def test_target_comes_from_this_hosts_cpu_and_never_exceeds_the_kill_line(host):
     host("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz")   # Tjmax 100 -> 97, but kills at 92
     text = body(warn(88.0, 88.0))
-    assert "(Intel Core i7-9700K, Tjmax 100 C). Target: average <= 92 C" in text
+    assert "(Intel Core i7-9700K, Tjmax 100 C).\nTarget: average <= 92 C." in text
     assert "Target: average <= 97 C" in body(warn(88.0, 88.0, kill=None))
     host("AMD Ryzen 9 9950X3D 16-Core Processor")         # Demeter: kill line 90
     assert "Target: average <= 90 C" in body(warn(88.0, 88.0, kill=90.0))
