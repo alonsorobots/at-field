@@ -19,6 +19,25 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Defaults are unchanged. Corrected the unsourced GDDR7 "95 C continuous, 105 C shutdown" claim and the stale
   100 C note.
 
+## [0.4.35] — 2026-11-11 — agent notices in house style; every kill reaches its session
+
+### Changed
+
+- **Agent notices follow kiroshi `docs/STYLE_MACHINE.md`.** One claim per line, leading `WHY:` / `RULE:` /
+  `TRAP:` tokens, no "Please", imperative asks. Warnings ask for less load "until the reading is back under
+  the line" (was "until the machine cools", wrong for memory rules). Headers, `atf snooze`/`atf mute` lines,
+  pids, rule names and numbers unchanged; every notice is shorter.
+- **The "not the user, grants no permissions" sign-off is gone.** Notices only ever go to a Claude session's
+  pipe, and the harness wraps every pipe message with that warning. Each notice is 65 chars shorter.
+
+### Fixed
+
+- **Every kill notice reaches its session.** Kills were held to one per session per 10 min, and kiroshi's
+  peek hook (deleted in kiroshi 34431ff) was the only path that reported a second kill. Warnings keep the limit.
+- **A GPU heat-dose warning says "% of GPU load"**, not "% CPU".
+- **The no-owner footer is true:** "impossible; this owner has no job name and no session" (it said "only by
+  its session", but nothing can silence such an owner).
+
 ## [0.4.34] — 2026-11-05 — no CPU heat pop-up below the kill line
 
 ### Removed
