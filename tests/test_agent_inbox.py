@@ -144,6 +144,33 @@ def test_inbox_needs_both_socket_and_token():
     assert ai.inbox_of(None) is None
 
 
+def test_every_kill_reaches_its_session_but_warnings_stay_limited(monkeypatch):
+    """2026-11-11: Kiroshi's "peek" hook, the only other path that told a session about a
+    2nd kill inside 10 min, was removed. Kills bypass the limit; warnings keep it."""
+    from types import SimpleNamespace as NS
+    posts = []
+    monkeypatch.setattr(ai, "post", lambda inbox, text: posts.append(text) or True)
+    monkeypatch.setattr(ai, "_LIMIT", ai.RateLimit(600))
+    owner = ai.Owner("claude_session", "aaaaaaaa", notified=True, inbox=ai.inbox_of(SA))
+    root = NS(pid=4242, name="python.exe")
+
+    def act(kind):
+        return NS(kind=kind, rule_name="gpu-core-hot", signal="gpu.0.core_temp_c",
+                  latest_value=88.0, threshold=87.0, dose=None, notify=True)
+
+    kill_rep = NS(kill_root=root, killed=(1,), owner=None)
+    warn_rep = NS(kill_root=None, killed=(), owner=None)
+    owner_w = ai.Owner("claude_session", "aaaaaaaa", share=1.0, pids=1, notified=True,
+                       inbox=ai.inbox_of(SA))
+    told = [ai.deliver([o], act(k), rep, clock=lambda t=t: t)[0].notified
+            for t, k, rep, o in [(0, "kill", kill_rep, owner), (60, "kill", kill_rep, owner),
+                                 (120, "log", warn_rep, owner_w),
+                                 (180, "log", warn_rep, owner_w),
+                                 (240, "kill", kill_rep, owner)]]
+    assert told == [True, True, True, False, True]
+    assert [("killed your process tree" in p) for p in posts] == [True, True, False, True]
+
+
 def test_one_message_per_session_per_ten_minutes():
     lim = ai.RateLimit(600)
     assert [lim.allow("a", 0), lim.allow("a", 599), lim.allow("b", 1), lim.allow("a", 601)] == \

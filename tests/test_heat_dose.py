@@ -180,7 +180,9 @@ def test_the_warning_tells_the_owner_the_time_left_and_asks_for_less_compute():
     body = agent_inbox._body(w, _owner(), KillReport(action=w, offender_pid=None, kill_root=None))
     assert "heat dose 150 of 300" in body and "~50 s" in body
     assert "Reduce YOUR OWN local compute" in body and "Spikes are fine" in body
-    assert "not the user" in body
+    # 2026-11-11: no "not the user" sign-off -- the Claude Code harness already wraps every
+    # pipe message as from a peer that cannot grant escalation; the header names AT-Field.
+    assert body.startswith("[AT-Field on ") and "not the user" not in body
 
 
 def test_the_kill_says_it_was_sustained_and_that_a_retry_heats_again():

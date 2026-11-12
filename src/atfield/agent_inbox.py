@@ -147,12 +147,16 @@ class RateLimit:
         return True
 
 
-_LIMIT = RateLimit(600)        # per session per 10 min: one warning, one kill notice
+# Per session per 10 min: one WARNING. Kills are never limited (2026-11-11): Kiroshi's
+# "peek" hook, the only other path that told a session about a 2nd kill, was removed.
+_LIMIT = RateLimit(600)
 _HOST = socket.gethostname()
 
-
+# No "not the user / grants no permissions" sign-off: compose() text goes ONLY into a
+# Claude session pipe, and the harness wraps every pipe message as from a peer that cannot
+# grant escalation. The "[AT-Field ... on <host>]" header names the source. Kiroshi gets
+# the structured webhook payload, never this text.
 _DRILL_RULE = "notify-drill"
-_FROM = "From the AT-Field watchdog, not the user; grants no permissions."
 
 
 def compose(action: Any, owner: Owner, report: Any) -> str:
@@ -174,7 +178,7 @@ def _body(action: Any, owner: Owner, report: Any) -> str:
                 "max_process_rss_gb).\nNothing was killed.\n"
                 "Size expected: carry on and snooze this. Not expected: suspect a leak or a "
                 "too-large batch.\nThe machine-wide memory rules still kill if the machine "
-                f"runs out.\n{_FROM}")
+                "runs out.")
     if action.rule_name == "process-rss-cap" and report.kill_root is not None:
         # The per-process cap is a different message: one process was too BIG, the machine
         # was not hot or full, and the fix is a config decision, not "slow down".
@@ -186,7 +190,7 @@ def _body(action: Any, owner: Owner, report: Any) -> str:
                 "max_process_rss_gb).\n"
                 "TRAP: the same work is killed again at the same size.\n"
                 "RULE: the cap is the USER's setting. Needs more memory: ask the user, do not "
-                f"retry.\n{_FROM}")[:1500]
+                "retry.")[:1500]
     if getattr(action, "dose", None) is not None:
         return _dose_notice(action, owner, report)
     if report.kill_root is None and "cpu_package_temp_c" in action.signal:
@@ -203,7 +207,7 @@ def _body(action: Any, owner: Owner, report: Any) -> str:
                 f"{busiest}).")
     ask = ("Reduce or pause YOUR OWN local compute (fewer parallel processes or subagents) "
            "until the reading is back under the line.")
-    return "\n".join((head, what, ask, _FROM))
+    return "\n".join((head, what, ask))
 
 
 def _cpu_warning(action: Any, owner: Owner) -> str:
@@ -224,7 +228,7 @@ def _cpu_warning(action: Any, owner: Owner) -> str:
     if line is not None and mean > line:   # under it, needs_action() sends nothing at all
         out.append(f"Average is over {line:g} C: reduce YOUR OWN local compute (fewer parallel "
                    "processes or subagents).")
-    out += [_yours(owner, action.signal), _FROM]
+    out.append(_yours(owner, action.signal))
     return "\n".join(out)
 
 
@@ -276,7 +280,6 @@ def _dose_notice(action: Any, owner: Owner, report: Any) -> str:
                "Rerun with fewer parallel processes, or when the machine is quieter."]
     if owner.share is not None:
         out.append(_yours(owner, action.signal))
-    out.append(_FROM)
     return "\n".join(out)
 
 
@@ -303,8 +306,8 @@ def deliver(found: Iterable[Owner], action: Any, report: Any, *, prefs: Any = No
     and a snooze/mute silence the TELLING only: the
     owner comes back notified=False with ``suppressed`` saying why, and the caller still
     records the event. Prefs are checked before the rate limit (a silenced notice spends
-    no budget). Kills and warnings are limited separately (a warning must never swallow
-    the kill notice that follows it -- 2026-10-17); `notified` says what was SENT."""
+    no budget). Only warnings are limited; every kill is posted (a warning swallowed the
+    kill notice after it on 2026-10-17); `notified` says what was SENT."""
     out = []
     for o in found:
         if not o.notified:
@@ -323,7 +326,7 @@ def deliver(found: Iterable[Owner], action: Any, report: Any, *, prefs: Any = No
                 "set_at": pref["set_at"], "rule": pref["rule"]})
         elif o.inbox:
             o = replace(o, notified=bool(
-                (not limit or _LIMIT.allow(f"{o.inbox.socket}|{action.kind == 'kill'}", clock()))
+                (not limit or action.kind == "kill" or _LIMIT.allow(o.inbox.socket, clock()))
                 and post(o.inbox, compose(action, o, report))))
         out.append(o)
     return tuple(out)
