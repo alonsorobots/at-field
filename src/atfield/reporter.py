@@ -310,7 +310,8 @@ def report_kill(state_dir: Path, *, action: Any, report: Any,
         # paired with the rule's own index (LHM vs NVML order: seen transposed, CLAUDE.md).
         "power_w": {k.split(".")[1]: _finite_or_none(v.value)
                     for k, v in sorted((samples or {}).items())
-                    if k.startswith("gpu.") and k.endswith(".power_w")} or None,
+                    if k.startswith("gpu.") and k.endswith(".power_w")
+                    and _finite_or_none(v.value) is not None} or None,   # a null fails the hub's model
         "ts": time.time(),
     }
     _ensure_worker()

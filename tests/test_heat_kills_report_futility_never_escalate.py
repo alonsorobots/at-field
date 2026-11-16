@@ -99,3 +99,82 @@ def test_G3_the_event_carries_the_count_and_every_cards_power(tmp_path, monkeypa
     assert ev["power_w"] == {"0": 466.7, "1": 474.9}, ev
     reporter.report_kill(tmp_path, action=act, report=report)            # callers without samples
     assert sent[-1]["power_w"] is None
+
+
+# ------------------------------------------------------------------ review fixes (Fable P3)
+def test_R_F1_heat_kills_do_not_arm_the_memory_escalation(tmp_path):
+    """heat, heat, ram: the ram kill is the owner's FIRST memory kill -- no ask, no tree."""
+    setup = _ta.TestOwnerEscalation()
+    actuator, provider, clients = setup._setup(tmp_path)
+    seen = []
+    for act in (_heat(), _heat(), _ram()):
+        seen.append(actuator.execute(act).futile_kills)
+        setup._respawn(provider)
+    assert seen == [1, 2, 1], seen
+    assert 10 not in provider.killed and not list(clients.glob("*.stop"))
+    actuator.execute(_ram())                     # the 2nd memory kill asks, as before
+    assert list(clients.glob("runner-10.stop"))
+
+
+def test_R_F2_the_rss_cap_path_reports_the_count_too(tmp_path):
+    setup = _ta.TestOwnerEscalation()
+    actuator, provider, clients = setup._setup(tmp_path)
+    actuator._cfg = replace(actuator._cfg, kill=replace(actuator._cfg.kill, max_process_rss_gb=8.0,
+                                                        max_process_rss_action="kill"))
+    assert actuator.enforce_rss_cap(now_ns=10 * 1_000_000_000)[0].futile_kills == 1
+
+
+def test_R_F2_the_service_loop_hands_report_kill_every_card_power(tmp_path, monkeypatch):
+    import atfield.service as svc
+    from atfield.actuator import KillReport
+    from atfield.collectors import HealthState, ProbeResult
+    from atfield.signals import Sample, monotonic_ns
+    from tests import test_warnings_do_not_mask_kills as w
+
+    cpu, p0, p1 = w.CPU, "gpu.0.power_w", "gpu.1.power_w"
+
+    class Hot:
+        name = "fake"
+
+        def probe(self):
+            return ProbeResult(available=True, reason="fake", signals=(cpu, p0, p1))
+
+        def health(self):
+            return HealthState.HEALTHY
+
+        def sample(self):
+            t = monotonic_ns()
+            return {cpu: Sample(95.0, t, self.name, "celsius"), p0: Sample(466.7, t, self.name, "watts"),
+                    p1: Sample(474.9, t, self.name, "watts")}
+
+    class NoKill:
+        def __init__(self, cfg):
+            pass
+
+        def execute(self, action, candidate_pids=None, gpu_use=None):
+            return KillReport(action=action, offender_pid=None, kill_root=None, skipped_reason="test")
+
+        def enforce_rss_cap(self):
+            return []
+
+    got = []
+    c = Hot()
+    monkeypatch.setattr(svc, "_probe_all_collectors", lambda audit: ([c], {c.name: c.probe()}))
+    monkeypatch.setattr(svc, "Actuator", NoKill)
+    monkeypatch.setattr(svc, "report_kill", lambda *a, **kw: got.append(kw))
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(w.LOOP_CONFIG, encoding="utf-8")
+    svc.run_service(config_path=cfg, state_dir=tmp_path / "state", max_ticks=15)
+    kills = [k for k in got if k["action"].kind == "kill"]
+    assert kills and set(kills[0].get("samples") or {}) >= {p0, p1}, kills[:1]
+
+
+def test_R_F3_a_non_finite_watt_is_dropped_not_sent_as_null(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(reporter, "_webhooks", lambda _sd: ["http://hub/atfield/event"])
+    monkeypatch.setattr(reporter, "_ensure_worker", lambda: None)
+    monkeypatch.setattr(reporter._send_queue, "put_nowait", lambda item: sent.append(item[1]))
+    report = SimpleNamespace(kill_root=None, succeeded=False, skipped_reason=None, owners=())
+    reporter.report_kill(tmp_path, action=_heat(), report=report, samples={
+        "gpu.0.power_w": SimpleNamespace(value=float("nan")), "gpu.1.power_w": SimpleNamespace(value=470.0)})
+    assert sent[-1]["power_w"] == {"1": 470.0}, sent[-1]["power_w"]
