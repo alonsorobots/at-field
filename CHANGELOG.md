@@ -19,6 +19,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Defaults are unchanged. Corrected the unsourced GDDR7 "95 C continuous, 105 C shutdown" claim and the stale
   100 C note.
 
+## [0.4.36] — 2026-11-15 — heat kills are counted and reported, never escalated
+
+### Changed
+
+- **Heat kills never escalate to the owner.** A kill on a thermal signal (`*temp_c`) still counts toward the
+  owner's futile-kill tally, but writes no stop request and takes no tree: one process's death already relieves
+  heat, and what to do about a repeat is the subscriber's call (Kiroshi's KILL LOOP alarm). Memory rules
+  unchanged (ask at 2, take the tree at 3). 2026-11-15 Chronos: 15 junction kills of one worker's spawn children;
+  the escalation logged "killing its tree" 4 times and killed nothing.
+- **The tree-kill line is logged after acting**, and only when something was killed; an all-filtered tree now
+  says "escalation found nothing killable".
+
+### Added
+
+- Kill events carry `futile_kills` (this root's protected owner's kills in the 30-min window) and `power_w`:
+  every `gpu.N.power_w` at the action, keyed by NVML index -- never paired with the rule's own index.
+
 ## [0.4.35] — 2026-11-11 — agent notices in house style; every kill reaches its session
 
 ### Changed
