@@ -31,7 +31,7 @@ from types import SimpleNamespace
 from atfield import reporter
 from atfield.policy import Action
 
-from tests.test_actuator import TestOwnerEscalation
+from tests import test_actuator as _ta   # a module: importing the class would re-collect its tests here
 
 
 def _heat() -> Action:
@@ -46,7 +46,7 @@ def _ram() -> Action:
 
 
 def test_G1_heat_kills_count_and_report_but_never_reach_the_owner(tmp_path):
-    setup = TestOwnerEscalation()
+    setup = _ta.TestOwnerEscalation()
     actuator, provider, clients = setup._setup(tmp_path)
     counts = []
     for _ in range(3):
@@ -58,7 +58,7 @@ def test_G1_heat_kills_count_and_report_but_never_reach_the_owner(tmp_path):
 
 
 def test_G1b_memory_kills_still_escalate_and_report_the_count(tmp_path):
-    setup = TestOwnerEscalation()
+    setup = _ta.TestOwnerEscalation()
     actuator, provider, clients = setup._setup(tmp_path)
     counts = []
     for _ in range(3):
@@ -68,7 +68,7 @@ def test_G1b_memory_kills_still_escalate_and_report_the_count(tmp_path):
 
 
 def test_G2_an_escalation_that_kills_nothing_does_not_say_it_did(tmp_path, caplog):
-    setup = TestOwnerEscalation()
+    setup = _ta.TestOwnerEscalation()
     actuator, provider, clients = setup._setup(tmp_path, can_stop=False)
     provider.procs[10].cmdline = ("python", "-m", "kiroshi", "worker")
     actuator._never_cmdline = ("*kiroshi worker*",)
