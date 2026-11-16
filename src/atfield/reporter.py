@@ -256,7 +256,8 @@ def _needs_action(action: Any) -> bool:
         return True
 
 
-def report_kill(state_dir: Path, *, action: Any, report: Any) -> None:
+def report_kill(state_dir: Path, *, action: Any, report: Any,
+                samples: dict[str, Any] | None = None) -> None:
     """POST a kill/pressure event to every currently-registered subscriber.
 
     ``action`` is an :class:`atfield.policy.Action`; ``report`` is an
@@ -302,6 +303,14 @@ def report_kill(state_dir: Path, *, action: Any, report: Any) -> None:
         "skipped_reason": report.skipped_reason,
         # Ranked load owners (agent_inbox.Owner.public: ids and shares, never a token).
         "owners": [o.public() for o in getattr(report, "owners", ())],
+        # 0.4.36: kills of this root's protected owner's children in the futility window
+        # (None: no protected owner). Heat never escalates; the subscriber judges the loop.
+        "futile_kills": getattr(report, "futile_kills", None),
+        # 0.4.36: EVERY card's power at the action, by NVML index -- a reading, never
+        # paired with the rule's own index (LHM vs NVML order: seen transposed, CLAUDE.md).
+        "power_w": {k.split(".")[1]: _finite_or_none(v.value)
+                    for k, v in sorted((samples or {}).items())
+                    if k.startswith("gpu.") and k.endswith(".power_w")} or None,
         "ts": time.time(),
     }
     _ensure_worker()

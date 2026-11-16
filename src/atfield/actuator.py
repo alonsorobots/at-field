@@ -57,6 +57,7 @@ from atfield.client_registry import (
 )
 from atfield.config import AtFieldConfig
 from atfield.policy import Action
+from atfield.signal_class import classify_signal
 
 __all__ = [
     "Actuator",
@@ -639,6 +640,10 @@ class KillReport:
     # ranked owners agent_inbox.notify() attributed; serialised only via Owner.public().
     owner: Any = None
     owners: tuple[Any, ...] = ()
+    # Kills of this root's protected owner's children in the futility window, this one
+    # included (see _escalate); None when the root has no protected owner. Reported, so a
+    # subscriber (Kiroshi) can judge a loop on heat, where AT-Field no longer escalates.
+    futile_kills: int | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -830,7 +835,7 @@ class Actuator:
             # -- a cheaper treadmill than the one that took Chronos down, but
             # still a loop with no exit. Routing both kill paths through the
             # same accounting is what makes the deterrence general.
-            self._escalate(offender, owner, protected, action)
+            futile = self._escalate(offender, owner, protected, action)
             reports.append(
                 KillReport(
                     action=action,
@@ -840,6 +845,7 @@ class Actuator:
                     finished_at_ns=int(time.monotonic_ns()),
                     ancestors=ancestors,
                     owner=root_owner and replace(root_owner, pids=len(targets)),
+                    futile_kills=futile,
                 )
             )
         return reports
@@ -902,7 +908,7 @@ class Actuator:
         owner: ProcInfo | None,
         protected: frozenset[int],
         action: Action,
-    ) -> None:
+    ) -> int | None:
         """Address the OWNER when killing its children is achieving nothing.
 
         THE FAILURE THIS EXISTS FOR. ``find_kill_root`` stops just below a
@@ -925,10 +931,16 @@ class Actuator:
         problem. An explicit ``atfield_never_kill`` opt-in is still honoured;
         a role listed in config is an operator's routine preference and yields
         to keeping the machine alive.
+
+        HEAT IS COUNTED, NEVER ESCALATED (0.4.36). One process's death already relieves
+        heat; taking a whole worker tree for one hot card is wrong, and on 2026-11-15 the
+        tree kill was a silent no-op 4 times (owner never-kill by cmdline). The count is
+        returned and reported; what to do about a repeat is the subscriber's call.
+        Returns the futile-kill count, or None when no protected owner was spared.
         """
         if owner is None or owner.pid not in protected:
             self._futile_kills.pop(root.pid, None)
-            return  # nothing above us was spared; the normal path did its job
+            return None  # nothing above us was spared; the normal path did its job
 
         parent = owner
         owner_pid = owner.pid
@@ -942,8 +954,8 @@ class Actuator:
         client = self._clients_by_pid.get(owner_pid)
         who = f"{client.client} {client.role}" if client is not None else parent.name
 
-        if count < self._ESCALATE_ASK_AFTER:
-            return
+        if count < self._ESCALATE_ASK_AFTER or classify_signal(action.signal) == "thermal":
+            return count
 
         if count >= self._ESCALATE_KILL_AFTER:
             if client is not None and is_absolute_protection(client):
@@ -953,19 +965,27 @@ class Actuator:
                     "Pressure cannot be shed by AT-Field alone.",
                     who, owner_pid, count, action.rule_name, action.signal,
                 )
-                return
-            _log.error(
-                "escalating to OWNER: %s (pid %s) respawned through %d kills; "
-                "killing its tree to stop the spawn loop (rule=%s)",
-                who, owner_pid, count, action.rule_name,
-            )
+                return count
             targets = [parent, *self._provider.descendants(owner_pid)]
             targets = [t for t in targets if self._is_killable(t)]
             if targets:
                 self._kill_immediate(targets)
+                # Logged AFTER acting: until 0.4.36 this line came first and claimed a
+                # tree kill that the never-kill filter had emptied (2026-11-15, 4x).
+                _log.error(
+                    "escalated to OWNER: %s (pid %s) respawned through %d kills; "
+                    "killed its tree (%d procs) to stop the spawn loop (rule=%s)",
+                    who, owner_pid, count, len(targets), action.rule_name,
+                )
+            else:
+                _log.error(
+                    "escalation found nothing killable: %s (pid %s) respawned through %d "
+                    "kills; its tree is all never-kill / self-protected (rule=%s)",
+                    who, owner_pid, count, action.rule_name,
+                )
             self._futile_kills.pop(owner_pid, None)
             self._stop_requested.discard(owner_pid)
-            return
+            return count
 
         if client is not None and owner_pid not in self._stop_requested:
             if request_stop(client):
@@ -974,12 +994,13 @@ class Actuator:
                     "asked %s (pid %s) to stop after %d futile child kills "
                     "(rule=%s)", who, owner_pid, count, action.rule_name,
                 )
-                return
+                return count
         _log.warning(
             "%s (pid %s) has now respawned through %d kills and offers no "
             "usable stop channel; will take its tree next time (rule=%s)",
             who, owner_pid, count, action.rule_name,
         )
+        return count
 
     def execute(
         self,
@@ -1089,7 +1110,7 @@ class Actuator:
             results = self._terminate_then_kill(targets)
 
         # Killing this tree may not have shed the work at all -- see _escalate.
-        self._escalate(root, owner, protected, action)
+        futile = self._escalate(root, owner, protected, action)
 
         return KillReport(
             action=action,
@@ -1099,6 +1120,7 @@ class Actuator:
             finished_at_ns=int(time.monotonic_ns()),
             ancestors=ancestors,
             owner=root_owner and replace(root_owner, pids=len(targets)),
+            futile_kills=futile,
         )
 
     # -- Owners (agent_inbox) ------------------------------------------------

@@ -885,7 +885,7 @@ def run_service(
                 report = agent_inbox.notify(actuator, effective, report, gpu_use=gpu_use,
                                             prefs=prefs)
                 audit.write_kill_report(report)
-                report_kill(sd, action=effective, report=report)
+                report_kill(sd, action=effective, report=report, samples=samples)
                 if report.kill_root:
                     script = script_name_from_cmdline(report.kill_root.cmdline)
                     # Surface the script on /health so the tray notification
