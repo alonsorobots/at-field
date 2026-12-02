@@ -6,10 +6,12 @@ import { usePolling } from "../lib/hooks";
 import {
   formatBytes,
   formatTimeOfDay,
-  MEAN_LINE_OPACITY,
   MEAN_LINE_WIDTH_RATIO,
   rollingAverage,
   DETAIL_RAW_TEAL_MIX,
+  DETAIL_RAW_OPACITY,
+  DETAIL_RAW_GLOW_STD,
+  DETAIL_AVG_GLOW_STD,
   formatValue as fmtUnit,
   rampForValue,
   rampGradientStops,
@@ -208,6 +210,7 @@ export function DetailChart({
   const uid = useId().replace(/:/g, "");
   const gradientId = `detail-chart-grad-${uid}`;
   const rawGradientId = `detail-chart-raw-grad-${uid}`;
+  const rawGlowId = `detail-chart-raw-glow-${uid}`;
   const bloomId = `detail-chart-bloom-${uid}`;
   const width = 1000;
   const height = 360;
@@ -342,10 +345,27 @@ export function DetailChart({
           {/* CRT phosphor bloom (Magi terminal aesthetic). Slightly
               larger stdDeviation than the tile sparkline because this
               chart has more vertical real estate and a thicker stroke. */}
-          <filter id={bloomId} x="-10%" y="-10%" width="120%" height="120%">
-            <feGaussianBlur in="SourceGraphic" stdDeviation="2.2" result="blur" />
+          {/* Single-graph glows (user 2026-12-01: "way more glow" on both
+              lines). The average: a tight halo plus a wide one, each merged
+              twice so the glow is clearly visible. The raw line: one soft
+              halo; its 20 % stroke opacity scales the halo with it, so it
+              stays a faint teal haze. */}
+          <filter id={bloomId} data-testid="avg-glow" x="-10%" y="-20%" width="120%" height="140%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_AVG_GLOW_STD[0]} result="tight" />
+            <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_AVG_GLOW_STD[1]} result="wide" />
             <feMerge>
-              <feMergeNode in="blur" />
+              <feMergeNode in="wide" />
+              <feMergeNode in="wide" />
+              <feMergeNode in="tight" />
+              <feMergeNode in="tight" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id={rawGlowId} data-testid="raw-glow" x="-10%" y="-20%" width="120%" height="140%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_RAW_GLOW_STD} result="halo" />
+            <feMerge>
+              <feMergeNode in="halo" />
+              <feMergeNode in="halo" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
@@ -428,7 +448,7 @@ export function DetailChart({
 
         {/* SINGLE-GRAPH VIEW: the AVERAGE is the prominent line (user
             2026-12-01). The raw data is the faint one -- the series'
-            gradient nudged toward teal, 50 % opacity, no glow, thinner --
+            gradient nudged toward teal, 20 % opacity, a soft haze, thinner --
             and the average is drawn on top of it in the series' normal
             gradient at full opacity with the phosphor bloom. The raw line is
             blended DETAIL_RAW_TEAL_MIX toward teal so it reads as teal, not
@@ -441,9 +461,10 @@ export function DetailChart({
           fill="none"
           style={{ stroke: `url(#${rawGradientId})` }}
           strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
-          strokeOpacity={MEAN_LINE_OPACITY}
+          strokeOpacity={DETAIL_RAW_OPACITY}
           strokeLinejoin="round"
           strokeLinecap="round"
+          filter={`url(#${rawGlowId})`}
         />
         {roll.length > 1 && (
           <polyline

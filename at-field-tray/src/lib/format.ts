@@ -785,6 +785,12 @@ export const AVG_TEAL_MIX = 0.3;
 /** Single-graph view: the RAW line is the faint teal one (user 2026-12-01:
     "REAL = teal"), blended far enough that it reads as teal, not dim green. */
 export const DETAIL_RAW_TEAL_MIX = 0.75;
+/** Single-graph view (user 2026-12-01): raw line opacity (was 50 %) and
+    glow sizes in viewBox units (the chart is 1000 x 360). The average gets
+    a tight + a wide halo; the raw line one soft halo. */
+export const DETAIL_RAW_OPACITY = 0.2;
+export const DETAIL_RAW_GLOW_STD = 3;
+export const DETAIL_AVG_GLOW_STD: readonly [number, number] = [2.5, 7];
 
 /**
  * Blend `color` AVG_TEAL_MIX of the way toward AVG_TEAL. rgb()/rgba() and

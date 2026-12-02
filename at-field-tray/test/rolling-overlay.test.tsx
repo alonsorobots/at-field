@@ -81,8 +81,17 @@ describe("rolling average is drawn on top, in its teal-shifted colour", () => {
     expect(avg.getAttribute("stroke-opacity")).toBeNull();
     const bloom = /url\(#([^)]+)\)/.exec(avg.getAttribute("filter")!)![1];
     expect(el.querySelector(`filter[id="${bloom}"] feGaussianBlur`)).not.toBeNull();
-    expect(raw.getAttribute("stroke-opacity")).toBe("0.5");
-    expect(raw.getAttribute("filter")).toBeNull();
+    // user 2026-12-01: raw 20 % with its own soft glow; the average's glow much
+    // stronger (two halos, each merged twice).
+    expect(raw.getAttribute("stroke-opacity")).toBe("0.2");
+    const rawGlow = el.querySelector(`filter[id="${/url\(#([^)]+)\)/.exec(raw.getAttribute("filter")!)![1]}"]`)!;
+    expect(rawGlow.querySelectorAll("feGaussianBlur")).toHaveLength(1);
+    expect(rawGlow.querySelectorAll("feMergeNode").length).toBeGreaterThanOrEqual(3);
+    const avgGlow = el.querySelector(`filter[id="${bloom}"]`)!;
+    const stds = [...avgGlow.querySelectorAll("feGaussianBlur")].map((b) => Number(b.getAttribute("stdDeviation")));
+    expect(stds.length).toBe(2);
+    expect(Math.max(...stds)).toBeGreaterThanOrEqual(6); // was a single 2.2 halo
+    expect(avgGlow.querySelectorAll("feMergeNode").length).toBeGreaterThanOrEqual(5);
     expect(Number(raw.getAttribute("stroke-width"))).toBeLessThan(Number(avg.getAttribute("stroke-width")));
     const rawGrad = el.querySelector(`linearGradient[id="${/url\(#([^)]+)\)/.exec(raw.style.stroke)![1]}"]`)!;
     const dataGrad = el.querySelector(`linearGradient[id="${/url\(#([^)]+)\)/.exec(avg.getAttribute("stroke")!)![1]}"]`)!;
