@@ -38,8 +38,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
-- **Mean line on every tray graph** (tiles, detail chart, process memory): time-weighted mean over the
-  visible window, series colour at 25 % opacity, 0.65x the series stroke.
+- **Rolling average on every tray graph** (tiles, detail chart, process memory; user 2026-12-01): a
+  trailing ~10 s time-weighted average that follows the curve, series colour at 25 % opacity, 0.65x the
+  series stroke. Where the history is coarser than that (10 s / 60 s samples in the 6 h / 24 h views, a
+  reading a minute for process memory) the window widens to 3 sample gaps so it always spans >= 2
+  samples; the hover tooltip names the window used ("10 s avg", "30 s avg", "3 min avg").
 - **Right-click an event to copy it** (summary + the full raw event), with a small "Copied" toast.
 - **Per-process memory graph from a memory warning.** A memory rule's event (process-rss-cap, RAM /
   commit / swap offender) has a "Memory trend" button: RSS and private bytes over time with the cap

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { timeWeightedMean } from "../src/lib/format";
+import { rollingAverage, rollingLabel } from "../src/lib/format";
 import { eventClipboardText, memoryOffender } from "../src/screens/EventsScreen";
 
 const warn = {
@@ -37,20 +37,56 @@ describe("memory warning -> process memory graph", () => {
   });
 });
 
-describe("mean line value", () => {
-  it("is time-weighted, not per-sample", () => {
-    // 10 dense samples at 100 over 9 s, then one long 91 s stretch at 0.
-    const pts: [number, number][] = [];
-    for (let i = 0; i < 10; i++) pts.push([i, 100]);
-    pts.push([10, 0], [100, 0]);
-    const m = timeWeightedMean(pts)!;
-    expect(m).toBeCloseTo((9 * 100 + 0.5 * 100 * 1) / 100, 6); // 9.5
-    // the plain mean would be ~83 -- the dense burst would dominate
+describe("rolling average overlay (~10 s trailing, time-weighted)", () => {
+  // 1 Hz step: 0 for t=0..20, 100 from t=21 on.
+  const step: [number, number][] = [];
+  for (let t = 0; t <= 40; t++) step.push([t, t <= 20 ? 0 : 100]);
+  const at = (r: ReturnType<typeof rollingAverage>, t: number) => r.find((p) => p.ts === t)!;
+
+  it("known answer on a step", () => {
+    const r = rollingAverage(step);
+    expect(r).toHaveLength(step.length);
+    expect(at(r, 20).value).toBe(0); // window [10,20] all zero
+    // window [11,21]: zero until 20, then a 0->100 ramp over [20,21] = 50 / 10 s
+    expect(at(r, 21).value).toBeCloseTo(5, 9);
+    // window [25,35]: well past the step
+    expect(at(r, 35).value).toBe(100);
+    // window [20,30]: ramp (50) + 9 s at 100 (900) = 950 / 10
+    expect(at(r, 30).value).toBeCloseTo(95, 9);
+    // monotone rise in between, i.e. it FOLLOWS the curve with a lag
+    for (let t = 21; t < 31; t++) expect(at(r, t + 1).value).toBeGreaterThan(at(r, t).value);
+    expect(at(r, 30).windowS).toBe(10);
+    expect(rollingLabel(10)).toBe("10 s avg");
   });
-  it("handles degenerate series", () => {
-    expect(timeWeightedMean([])).toBeNull();
-    expect(timeWeightedMean([[5, 7]])).toBe(7);
-    expect(timeWeightedMean([[5, 2], [5, 4]])).toBe(3);
-    expect(timeWeightedMean([[0, 1], [1, NaN], [2, 1]])).toBe(1);
+
+  it("start of series averages over what exists", () => {
+    const r = rollingAverage([[0, 2], [1, 4]]);
+    expect(r[0].value).toBe(2);
+    expect(r[1].value).toBe(3);
+  });
+
+  it("sparse data widens the window to 3 sample gaps (always >= 2 samples)", () => {
+    // minute-resolution history (the 6-24 h tier): 0 then a step to 60
+    const sparse: [number, number][] = [[0, 0], [60, 0], [120, 0], [180, 60], [240, 60], [300, 60]];
+    const r = rollingAverage(sparse);
+    expect(r[5].windowS).toBe(180);
+    expect(rollingLabel(180)).toBe("3 min avg");
+    // window [120,300]: ramp 0->60 over [120,180] = 1800, then 120 s at 60 = 7200 -> 9000/180
+    expect(r[5].value).toBeCloseTo(50, 9);
+    // a plain 10 s window would have read 60 (the raw curve) -- not an average at all
+    expect(r[5].value).not.toBeCloseTo(60, 3);
+  });
+
+  it("mixed resolution: 1 Hz recent data keeps the 10 s window", () => {
+    const mixed: [number, number][] = [[0, 1], [60, 1], [120, 1], [121, 1], [122, 1]];
+    const r = rollingAverage(mixed);
+    expect(r.map((p) => p.windowS)).toEqual([10, 180, 180, 10, 10]);
+    expect(r.every((p) => p.value === 1)).toBe(true);
+  });
+
+  it("degenerate input", () => {
+    expect(rollingAverage([])).toEqual([]);
+    expect(rollingAverage([[5, 7]])[0].value).toBe(7);
+    expect(rollingAverage([[0, 1], [1, NaN], [2, 1]]).map((p) => p.value)).toEqual([1, 1]);
   });
 });

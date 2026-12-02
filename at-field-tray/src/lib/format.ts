@@ -688,34 +688,84 @@ export function tierDescription(tier: ProfileTier): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Mean line (every time-series graph, user 2026-12-01)
+// Rolling-average overlay (every time-series graph, user 2026-12-01)
 // ─────────────────────────────────────────────────────────────────────
 
-/**
- * Time-weighted mean of a series over its own span: the trapezoid integral
- * divided by the elapsed time, so a burst of closely-spaced samples does not
- * outweigh a long quiet stretch sampled sparsely (the history API thins old
- * data). Falls back to the plain mean when the timestamps carry no span
- * (index-only series, or all points at one instant). Non-finite values are
- * skipped. null for an empty series.
- */
-export function timeWeightedMean(points: ReadonlyArray<readonly [number, number]>): number | null {
-  const pts = points.filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
-  if (pts.length === 0) return null;
-  if (pts.length === 1) return pts[0][1];
-  let area = 0;
-  let span = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const dt = pts[i][0] - pts[i - 1][0];
-    if (dt <= 0) continue;
-    area += ((pts[i][1] + pts[i - 1][1]) / 2) * dt;
-    span += dt;
-  }
-  if (span <= 0) return pts.reduce((s, [, v]) => s + v, 0) / pts.length;
-  return area / span;
+/** Target window of the rolling average ("maybe 10 sec avg"). */
+export const ROLLING_WINDOW_S = 10;
+
+export interface RollingPoint {
+  ts: number;
+  /** Time-weighted mean of the series over [ts - windowS, ts]. */
+  value: number;
+  /** The window actually used at this point (see rollingAverage). */
+  windowS: number;
 }
 
-/** Mean-line styling shared by every chart: the series' own colour at 25 %
-    opacity, ~0.65x the series stroke width. */
+/**
+ * Trailing rolling average, time-weighted: at each sample t_i, the trapezoid
+ * integral of the (linearly interpolated) series over [t_i - W_i, t_i],
+ * divided by the time covered.
+ *
+ * COARSE DATA: W_i = max(baseS, 3 x (t_i - t_{i-1})). Where samples are 1 s
+ * apart that is the plain 10 s window; where the history API has thinned
+ * old data to one per 10 s or 60 s, the window widens to 3 sample gaps
+ * (30 s, 3 min) so it always spans at least 3 samples instead of collapsing
+ * onto the raw curve. Each point carries its own window so the tooltip can
+ * say which one it is ("10 s avg", "3 min avg").
+ *
+ * At the start of the series, where less than W_i of data exists, the mean
+ * is over what exists. Non-finite samples are skipped. Timestamps must be
+ * ascending (equal timestamps contribute nothing to the integral).
+ */
+export function rollingAverage(
+  points: ReadonlyArray<readonly [number, number]>,
+  baseS: number = ROLLING_WINDOW_S,
+): RollingPoint[] {
+  const pts = points.filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+  const n = pts.length;
+  if (n === 0) return [];
+  // cum[i] = integral from t_0 to t_i.
+  const cum = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    const dt = Math.max(0, pts[i][0] - pts[i - 1][0]);
+    cum[i] = cum[i - 1] + ((pts[i][1] + pts[i - 1][1]) / 2) * dt;
+  }
+  // Integral from t_0 to an arbitrary time a (t_0 <= a <= t_last).
+  const integralTo = (a: number): number => {
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (pts[mid][0] <= a) lo = mid;
+      else hi = mid - 1;
+    }
+    const [t0, v0] = pts[lo];
+    if (lo === n - 1 || a <= t0) return cum[lo];
+    const [t1, v1] = pts[lo + 1];
+    const va = t1 > t0 ? v0 + ((v1 - v0) * (a - t0)) / (t1 - t0) : v0;
+    return cum[lo] + ((v0 + va) / 2) * (a - t0);
+  };
+  const out: RollingPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const [t, v] = pts[i];
+    const gap = i > 0 ? pts[i][0] - pts[i - 1][0] : 0;
+    const w = Math.max(baseS, 3 * gap);
+    const a = Math.max(pts[0][0], t - w);
+    const span = t - a;
+    out.push({ ts: t, value: span > 0 ? (cum[i] - integralTo(a)) / span : v, windowS: w });
+  }
+  return out;
+}
+
+/** "10 s avg", "30 s avg", "3 min avg" -- the tooltip label for a window. */
+export function rollingLabel(windowS: number): string {
+  if (windowS < 90) return `${Math.round(windowS)} s avg`;
+  if (windowS < 5400) return `${Math.round(windowS / 60)} min avg`;
+  return `${Math.round(windowS / 3600)} h avg`;
+}
+
+/** Rolling-average overlay styling shared by every chart: the series' own
+    colour at 25 % opacity, ~0.65x the series stroke width. */
 export const MEAN_LINE_OPACITY = 0.25;
 export const MEAN_LINE_WIDTH_RATIO = 0.65;

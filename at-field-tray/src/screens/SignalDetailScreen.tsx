@@ -8,7 +8,8 @@ import {
   formatTimeOfDay,
   MEAN_LINE_OPACITY,
   MEAN_LINE_WIDTH_RATIO,
-  timeWeightedMean,
+  rollingAverage,
+  rollingLabel,
   formatValue as fmtUnit,
   rampForValue,
   rampGradientStops,
@@ -244,9 +245,11 @@ function DetailChart({
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
-  // Mean over the visible window (time-weighted; see timeWeightedMean).
-  const mean = timeWeightedMean(samples.map(([ts, v]) => [ts, v] as const));
-  const meanY = mean == null ? null : yFor(mean);
+  // Trailing rolling average (time-weighted ~10 s, wider where the history
+  // is thinned to 10 s / 60 s samples; see rollingAverage).
+  const roll = useMemo(() => rollingAverage(samples), [samples]);
+  const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ");
+  const rollAt = (ts: number) => roll.find((r) => r.ts === ts);
 
   // Y-axis ticks: 4 evenly spaced.
   const yTicks = [0, 0.33, 0.66, 1].map((t) => lo + t * yRange);
@@ -410,18 +413,17 @@ function DetailChart({
           </>
         )}
 
-        {/* Mean line: the series' colour (gradient at that height), 25 %
-            opacity, thinner than the curve. */}
-        {meanY != null && (
-          <line
-            data-testid="mean-line"
-            x1={padL}
-            x2={width - padR}
-            y1={meanY}
-            y2={meanY}
+        {/* Rolling average: the series' colour (gradient at that height),
+            25 % opacity, thinner than the curve. */}
+        {roll.length > 1 && (
+          <polyline
+            data-testid="rolling-avg"
+            points={rollPoints}
+            fill="none"
             stroke={stroke}
             strokeWidth={1.25 * MEAN_LINE_WIDTH_RATIO}
             strokeOpacity={MEAN_LINE_OPACITY}
+            strokeLinejoin="round"
           />
         )}
 
@@ -465,6 +467,7 @@ function DetailChart({
           value={hoverSample[1]}
           threshold={threshold}
           fmt={fmt}
+          avg={rollAt(hoverSample[0])}
           xFrac={
             (xFor(hoverSample[0]) - padL) / innerW > 0.5
               ? null
@@ -488,11 +491,13 @@ function DetailHoverTooltip({
   fmt,
   xFrac,
   xFracRight,
+  avg,
 }: {
   ts: number;
   value: number;
   threshold: number | null;
   fmt: (v: number) => string;
+  avg?: { value: number; windowS: number };
   xFrac: number | null;
   xFracRight: number | null;
 }) {
@@ -520,6 +525,11 @@ function DetailHoverTooltip({
         {fmt(value)}
         {overThreshold && " ⚠"}
       </div>
+      {avg && (
+        <div className="text-[10px] text-[var(--color-text-secondary)] tabular-nums">
+          {rollingLabel(avg.windowS)} {fmt(avg.value)}
+        </div>
+      )}
       <div className="text-[10px] text-[var(--color-text-tertiary)]">{formatTimeOfDay(ts)}</div>
       <div className="text-[10px] text-[var(--color-text-tertiary)]">{ageLabel}</div>
       {threshold != null && (

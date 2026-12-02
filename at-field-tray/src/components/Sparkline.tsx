@@ -4,7 +4,8 @@ import {
   MEAN_LINE_WIDTH_RATIO,
   rampForValue,
   rampGradientStops,
-  timeWeightedMean,
+  rollingAverage,
+  rollingLabel,
 } from "../lib/format";
 
 interface Point {
@@ -162,9 +163,14 @@ export default function Sparkline({
   // floating trigger line.
   const lastX = (points.length - 1) * xStep;
 
-  // Mean over the visible window (time-weighted; see timeWeightedMean).
-  const mean = timeWeightedMean(points.map((p) => [p.ts, p.value] as const));
-  const meanY = mean == null ? null : yFor(mean);
+  // Trailing rolling average (time-weighted, ~10 s; see rollingAverage).
+  // Same length/order as `points` when every value is finite, so it shares
+  // the curve's x positions.
+  const roll = rollingAverage(points.map((p) => [p.ts, p.value] as const));
+  const rollPoints =
+    roll.length === points.length
+      ? roll.map((r, i) => `${(i * xStep).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")
+      : null;
   const areaPoints = `${polyPoints} ${lastX.toFixed(1)},${height} 0,${height}`;
 
   // Threshold line: true position when in-frame, otherwise parked just
@@ -285,19 +291,18 @@ export default function Sparkline({
             opacity={thresholdParked ? 0.3 : 0.6}
           />
         )}
-        {/* Mean line: same colour as the series (the vertical gradient gives
-            a horizontal line the series' own colour at that height), faint
-            and a little thinner than the curve. */}
-        {meanY != null && (
-          <line
-            data-testid="mean-line"
-            x1={0}
-            x2={width}
-            y1={meanY}
-            y2={meanY}
+        {/* Rolling average: follows the curve, same colour (the vertical
+            gradient colours it by height like the series), faint and a
+            little thinner than the curve. */}
+        {rollPoints != null && (
+          <polyline
+            data-testid="rolling-avg"
+            points={rollPoints}
+            fill="none"
             stroke={strokeColor}
             strokeWidth={1.1 * MEAN_LINE_WIDTH_RATIO}
             strokeOpacity={MEAN_LINE_OPACITY}
+            strokeLinejoin="round"
           />
         )}
         <polyline
@@ -353,6 +358,7 @@ export default function Sparkline({
           ts={hover.ts}
           threshold={threshold}
           formatValue={formatValue}
+          avg={roll.length === points.length ? roll[hoverIdx!] : undefined}
         />
       )}
     </div>
@@ -365,12 +371,14 @@ function SparklineTooltip({
   ts,
   threshold,
   formatValue,
+  avg,
 }: {
   x: number; // 0..1 fraction across the sparkline
   value: number;
   ts: number;
   threshold: number | null;
   formatValue?: (v: number) => string;
+  avg?: { value: number; windowS: number };
 }) {
   // Anchor toward whichever side of the sparkline the cursor's NOT on so
   // the tooltip never extends off-screen.
@@ -392,6 +400,11 @@ function SparklineTooltip({
       }}
     >
       <div className="font-semibold tabular-nums">{fmt(value)}</div>
+      {avg && (
+        <div className="text-[10px] text-[var(--color-text-secondary)] tabular-nums">
+          {rollingLabel(avg.windowS)} {fmt(avg.value)}
+        </div>
+      )}
       {threshold != null && (
         <div
           className="text-[10px]"

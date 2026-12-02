@@ -5,7 +5,8 @@ import {
   MEAN_LINE_WIDTH_RATIO,
   formatBytes,
   formatTimeOfDay,
-  timeWeightedMean,
+  rollingAverage,
+  rollingLabel,
 } from "../lib/format";
 
 /**
@@ -153,7 +154,9 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
             cap {formatBytes(threshold)} {last > threshold ? "· over" : ""}
           </span>
         )}
-        <span className="text-[var(--color-text-tertiary)]">faint lines = time-weighted mean</span>
+        <span className="text-[var(--color-text-tertiary)]">
+          faint lines = rolling average ({rollingLabel(rollingAverage(rss)[rss.length - 1]?.windowS ?? 10)}: readings are a minute apart, so the window is 3 readings)
+        </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" data-testid="process-memory-chart">
         {yTicks.map((v, i) => (
@@ -189,19 +192,18 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
           />
         )}
         {series.map((s) => {
-          const m = timeWeightedMean(s.pts);
+          const roll = rollingAverage(s.pts);
           return (
             <g key={s.label}>
-              {m != null && (
-                <line
-                  data-testid="mean-line"
-                  x1={padL}
-                  x2={width - padR}
-                  y1={yFor(m)}
-                  y2={yFor(m)}
+              {roll.length > 1 && (
+                <polyline
+                  data-testid="rolling-avg"
+                  points={roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")}
+                  fill="none"
                   stroke={s.color}
                   strokeWidth={strokeW * MEAN_LINE_WIDTH_RATIO}
                   strokeOpacity={MEAN_LINE_OPACITY}
+                  strokeLinejoin="round"
                 />
               )}
               {s.pts.length > 1 ? (
