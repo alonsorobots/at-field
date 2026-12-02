@@ -644,6 +644,9 @@ class KillReport:
     # included (see _escalate); None when the root has no protected owner. Reported, so a
     # subscriber (Kiroshi) can judge a loop on heat, where AT-Field no longer escalates.
     futile_kills: int | None = None
+    # The offender's process name when there is no kill_root to carry it (a warn-only
+    # cap report): the hub names and graphs the process the warning is about (0.4.37).
+    offender_name: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -875,6 +878,7 @@ class Actuator:
                 offender.rss_bytes / (1024 ** 3), cap_bytes / (1024 ** 3))
             reports.append(KillReport(
                 action=action, offender_pid=offender.pid, kill_root=None,
+                offender_name=offender.name,
                 skipped_reason='warn only (kill.max_process_rss_action = "warn")',
                 finished_at_ns=int(time.monotonic_ns()), ancestors=ancestors,
                 owner=owner and replace(owner, pids=1)))

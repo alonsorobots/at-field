@@ -256,6 +256,17 @@ def _needs_action(action: Any) -> bool:
         return True
 
 
+def _offender(report: Any, action: Any) -> dict[str, Any] | None:
+    """{pid, name, value} of the process a rule named, or None when it named none."""
+    pid = getattr(report, "offender_pid", None)
+    if pid is None:
+        return None
+    root = getattr(report, "kill_root", None)
+    name = getattr(report, "offender_name", None) or (
+        root.name if root is not None and getattr(root, "pid", None) == pid else None)
+    return {"pid": int(pid), "name": name}
+
+
 def report_kill(state_dir: Path, *, action: Any, report: Any,
                 samples: dict[str, Any] | None = None) -> None:
     """POST a kill/pressure event to every currently-registered subscriber.
@@ -299,6 +310,10 @@ def report_kill(state_dir: Path, *, action: Any, report: Any,
             if report.kill_root
             else None
         ),
+        # 0.4.37: the process the rule NAMED, killed or not. A warn-only report has no
+        # kill_root, so before this the hub could not tell which process a memory warning
+        # was about (and could not link it to that process's memory graph).
+        "offender": _offender(report, action),
         "succeeded": report.succeeded,
         "skipped_reason": report.skipped_reason,
         # Ranked load owners (agent_inbox.Owner.public: ids and shares, never a token).
@@ -450,7 +465,7 @@ def _newest_webhook(state_dir: Path) -> str | None:
 
 
 def report_telemetry(state_dir: Path, samples: dict[str, Any], *, credible: set[str],
-                     now_unix: float) -> bool:
+                     now_unix: float, procs: list[dict[str, Any]] | None = None) -> bool:
     """Queue ONE telemetry row for the newest subscriber. True if queued.
 
     Non-blocking like every path here: discovery is a glob of a small
@@ -468,6 +483,9 @@ def report_telemetry(state_dir: Path, samples: dict[str, Any], *, credible: set[
         "detail": json.dumps({
             "v": 1, "ts": round(now_unix, 1),
             "signals": telemetry_signals(samples, credible=credible, now_unix=now_unix),
+            # 0.4.37: RSS / private bytes of each process a memory rule flagged
+            # (memwatch.MemWatch); absent when none is watched.
+            **({"procs": procs} if procs else {}),
         }, separators=(",", ":"), sort_keys=True),
         "ts": now_unix,
     }
@@ -492,14 +510,22 @@ class TelemetryPinger:
         self._last: float | None = None
 
     def maybe_report(self, state_dir: Path, samples: dict[str, Any], *,
-                     credible: set[str], now_unix: float) -> bool:
+                     credible: set[str], now_unix: float,
+                     procs_fn: Any = None) -> bool:
         if self.interval_s <= 0:
             return False
         if self._last is not None and now_unix - self._last < self.interval_s:
             return False
         self._last = now_unix
         try:
-            return report_telemetry(state_dir, samples, credible=credible, now_unix=now_unix)
+            procs = None
+            if procs_fn is not None:
+                try:
+                    procs = procs_fn(now_unix)      # sampled only when a row is SENT
+                except Exception:                   # noqa: BLE001
+                    _log.debug("memwatch sample failed", exc_info=True)
+            return report_telemetry(state_dir, samples, credible=credible, now_unix=now_unix,
+                                    procs=procs)
         except Exception:                                   # noqa: BLE001
             _log.debug("telemetry report failed", exc_info=True)
             return False

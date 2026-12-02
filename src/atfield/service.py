@@ -56,6 +56,7 @@ from atfield.forensics import rotate_on_startup as rotate_forensics_on_startup
 from atfield.http_api import ApiServer, ServiceState, collector_view_from_probe
 from atfield.policy import Action, EffectiveRule, PolicyEngine, kill_line_for
 from atfield.reporter import TelemetryPinger, report_guard_health, report_kill
+from atfield.memwatch import MemWatch, is_memory_signal
 from atfield.signals import Sample, is_credible, is_plausible
 
 __all__ = [
@@ -93,6 +94,21 @@ _RESTART_BUDGET_FILENAME = "restart_budget.json"
 _RESTART_BUDGET_N = 3
 _RESTART_BUDGET_WINDOW_S = 6 * 3600.0
 
+
+
+def _watch_memory(memwatch: "MemWatch", report: Any) -> None:
+    """Watch the process a MEMORY rule named (warned or killed: a killed one simply
+    drops out at the next sample). Never raises -- bookkeeping, not guarding."""
+    try:
+        action = report.action
+        if not is_memory_signal(getattr(action, "signal", None)) or report.offender_pid is None:
+            return
+        root = report.kill_root
+        name = report.offender_name or (root.name if root is not None and root.pid == report.offender_pid else None)
+        memwatch.flag(pid=report.offender_pid, name=name, rule=action.rule_name,
+                      signal=action.signal, threshold=action.threshold, now_unix=time.time())
+    except Exception:  # noqa: BLE001
+        _log.debug("memwatch flag failed", exc_info=True)
 
 def _restart_allowed(state_dir: Path, now_s: float) -> tuple[bool, list[float]]:
     """(allowed, recent restart times) under the cross-lifetime restart budget."""
@@ -643,6 +659,9 @@ def run_service(
     exit_code = 0
     # An idle host's temperatures reach the hub only this way (0.4.17).
     telemetry = TelemetryPinger(cfg.general.telemetry_interval_s)
+    # 0.4.37: processes a memory rule named, sampled into each telemetry row so the hub
+    # can graph their trend (a warning alone is one number every 30 min).
+    memwatch = MemWatch()
     last_presence_state: bool | None = None  # None = not yet determined this run
     # When the idle signal last arrived. Seeded to startup so a sentinel left
     # behind by a PREVIOUS process is withdrawn on schedule rather than
@@ -783,7 +802,7 @@ def run_service(
                              suspect=set(suspect_samples))
             timer.phase("forensics")
             telemetry.maybe_report(sd, samples, credible=set(credible_samples),
-                                   now_unix=tick_unix)
+                                   now_unix=tick_unix, procs_fn=memwatch.sample)
             timer.phase("telemetry")
 
             # Evaluate
@@ -863,6 +882,7 @@ def run_service(
                         audit.write_kill_report(cap_report)
                         record_on_health(api_state, cap_report.action, engine.effective_rules)
                         report_kill(sd, action=cap_report.action, report=cap_report)
+                        _watch_memory(memwatch, cap_report)
                 except Exception:  # noqa: BLE001
                     # A bookkeeping failure here must never stop the tick loop
                     # that also handles thermal emergencies.
@@ -886,6 +906,7 @@ def run_service(
                                             prefs=prefs)
                 audit.write_kill_report(report)
                 report_kill(sd, action=effective, report=report, samples=samples)
+                _watch_memory(memwatch, report)
                 if report.kill_root:
                     script = script_name_from_cmdline(report.kill_root.cmdline)
                     # Surface the script on /health so the tray notification

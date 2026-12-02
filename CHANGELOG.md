@@ -7,6 +7,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.4.37] - 2026-12-01
+
+### Added
+
+- **Memory warnings name their process, and its trend leaves the host.** Every kill/warning webhook now
+  carries `offender: {pid, name}` -- a warn-only `process-rss-cap` report has no `kill_root`, so until now
+  the hub could not tell which process a memory warning was about (2026-12-01: a trainer climbed 32 -> 95 GB
+  over hours on Chronos, reported as one number per 30 min). A process a MEMORY rule names (the per-process
+  cap, or a RAM / commit / swap rule's offender) is watched (`memwatch.MemWatch`: <= 8 per host, dropped on
+  exit or a recycled pid, 6 h after it was last flagged), and each telemetry row carries its RSS and private
+  bytes under `detail.procs`. Sampled only when a row is sent (one psutil call per watched process per
+  minute); no extra process-table walk. Kiroshi graphs it (Overview > MEMORY).
+
 ### Changed (config on Chronos and DEMETER, no new build)
 
 - **GPU heat rules use the CPU's method, per card** (user 2026-11-06). `vram-junction-hot`: heat dose over
