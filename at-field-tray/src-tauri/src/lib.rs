@@ -193,36 +193,25 @@ fn spawn_poller(app: AppHandle, last_status: Arc<Mutex<TrayStatus>>) {
     });
 }
 
-/// A softer toast for a near-limit warning: nothing was killed, but a kill
-/// line is close. Title names the reading, body names the line it is near.
+/// A softer toast for a near-limit warning: nothing was killed, but a line was
+/// crossed. Not shown when every owner of the matching audit report had it
+/// snoozed / muted (0.4.11): the service already kept quiet to them, and a
+/// desktop pop-up every 25 min for a snoozed process was the noise they silenced.
 fn fire_warning_notification(app: &AppHandle, w: &LastWarning) {
-    let title = match w.value {
-        Some(v) => format!("Getting hot: {} at {:.0}", short_signal(&w.signal), v),
-        None => format!("Getting hot: {}", short_signal(&w.signal)),
-    };
-    let body = match (w.kill_rule.as_ref(), w.kill_threshold) {
-        (Some(rule), Some(t)) => format!(
-            "Warning line {:.0} crossed; AT-Field kills at {:.0} ({}).",
-            w.threshold, t, rule
-        ),
-        _ => format!("Warning line {:.0} crossed ({}).", w.threshold, w.rule),
-    };
+    let events: Option<serde_json::Value> = ureq_get_json(&format!("{}/events?limit=50", API_BASE));
+    let report = events.as_ref().and_then(|ev| warn_gate::matching_report(ev, w.at, &w.signal));
+    if report.is_some_and(warn_gate::owners_silenced) {
+        return;
+    }
+    let pid = report.and_then(|r| r["offender_pid"].as_i64());
+    let (title, body) = warn_gate::warning_text(&w.signal, w.value, w.threshold, &w.rule,
+                                                w.kill_rule.as_deref(), w.kill_threshold, pid);
     let _ = app.notification().builder().title(&title).body(&body).show();
     let payload = serde_json::json!({
         "at": w.at, "rule": w.rule, "signal": w.signal, "value": w.value,
         "threshold": w.threshold, "kill_rule": w.kill_rule, "kill_threshold": w.kill_threshold,
     });
     let _ = app.emit("atfield://warning", payload);
-}
-
-/// "system.cpu_package_temp_c" -> "cpu package temp". Toasts are narrow.
-fn short_signal(signal: &str) -> String {
-    let last = signal.rsplit('.').next().unwrap_or(signal);
-    let trimmed = last
-        .strip_suffix("_c")
-        .or_else(|| last.strip_suffix("_percent"))
-        .unwrap_or(last);
-    trimmed.replace('_', " ")
 }
 
 /// Build + send a Windows toast notification announcing a kill action.

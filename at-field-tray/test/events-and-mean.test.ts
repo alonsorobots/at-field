@@ -16,7 +16,7 @@ const warn = {
 describe("right-click copy", () => {
   it("carries the summary AND the full raw event, for any kind", () => {
     const t = eventClipboardText(warn);
-    expect(t.startsWith("[KILL?] Kill skipped\nwarn only")).toBe(true);
+    expect(t.startsWith("[MEM] Memory warning: pid 4242 over the per-process memory line")).toBe(true);
     expect(t).toContain('"offender_pid": 4242');
     const odd = eventClipboardText({ type: "something_new", ts: 1, foo: "bar" });
     expect(odd).toContain('"foo": "bar"');

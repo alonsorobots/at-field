@@ -7,6 +7,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed (tray 0.4.11, service unchanged at 0.4.38)
+
+- **Warn-only events no longer look like failed kills** (the "reverse watermelon", user 2026-12-02).
+  A `kill_report` with `killed=[]` and `skipped_reason` "warn only (...)" (process-rss-cap in warn mode)
+  or "action.kind == 'log'" (a log-only rule) was drawn as `KILL? Kill skipped` in warning orange; one
+  training process produced 51 of them in a day. Nothing was meant to die, so they now read as warnings:
+  `MEM  Memory warning: python.exe at ~32.2 GB, over the 32 GB per-process line — nothing killed`
+  (name + size from `/memwatch`: the peak reading within 90 s of the event, marked `~` because it is a nearby sample, not the rule's own reading, and shown only when over the line; pid
+  otherwise) and `WARN  RAM used (%) warning — nothing killed (log-only rule)`. Real kills (`killed`
+  non-empty) and real failures (any other skipped reason) keep their KILL / KILL? styling.
+- **Snoozed warnings are muted**: when every owner that could be told (not the unattributed share) has
+  `suppressed` in force at the event's time, the row is grey/low-contrast and says `snoozed until hh:mm`
+  (or `muted`).
+- **Repeats collapse**: warn-only reports with the same rule, pid and snoozed/told state become one row at
+  the newest event — `×51 since 10:55 · snoozed until 22:44 · pid 40128 · rule process-rss-cap` (the date is
+  added when the run began on an earlier day). Right-click copies that summary plus the newest event's
+  full JSON.
+- **No desktop pop-up for a snoozed warning**: the tray's "Getting hot" toast fired every ~25 min for the
+  snoozed process ("Getting hot: rss bytes at 34581127168", eight in a row in the Windows notification
+  store). Before popping, the tray now finds the matching audit report (same signal, within 10 s) and
+  stays quiet when all its owners were silenced. A memory warning's toast reads
+  `Memory warning: pid 40128 at 32.2 GB` / `Over the 32 GB per-process line (process-rss-cap). Nothing was
+  killed.`; heat warnings are unchanged.
+
 ## [0.4.38] - 2026-12-01 (service 0.4.38, tray 0.4.10)
 
 ### Fixed

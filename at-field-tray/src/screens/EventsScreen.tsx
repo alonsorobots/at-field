@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ProcessMemoryPanel from "../components/ProcessMemoryPanel";
 import { api } from "../lib/api";
-import type { AuditEvent } from "../lib/api";
+import type { AuditEvent, MemWatchSnapshot } from "../lib/api";
 import { extractScriptName, formatTimeAgo, formatTimeOfDay, signalDisplayName } from "../lib/format";
 import { usePolling } from "../lib/hooks";
 import { getPollIntervalMs } from "../lib/preferences";
@@ -29,6 +29,9 @@ export default function EventsScreen({ refreshGen }: Props) {
   const baseMs = getPollIntervalMs();
   const eventsPollMs = Math.max(1000, baseMs * 2);
   const { data, reachable, refresh } = usePolling(() => api.events({ limit: 200 }), eventsPollMs);
+  // Names + sizes for warn-only memory reports (the audit line carries only the
+  // pid): one /memwatch call, refreshed slowly. Missing -> the row names the pid.
+  const { data: mem } = usePolling(() => api.memwatch(), 60_000);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   // Right-click copies an event (see copyEvent); this is the little
   // confirmation that pops up for it.
@@ -36,9 +39,9 @@ export default function EventsScreen({ refreshGen }: Props) {
   const copiedTimer = useRef<number | null>(null);
   const [memProc, setMemProc] = useState<{ pid: number; name: string | null } | null>(null);
   const closeMem = useCallback(() => setMemProc(null), []);
-  const onCopy = async (e: AuditEvent) => {
-    const ok = await copyText(eventClipboardText(e));
-    const { tag } = triage(e);
+  const onCopy = async (g: EventGroup) => {
+    const ok = await copyText(eventClipboardText(g.event, mem, g));
+    const { tag } = triage(g.event, mem, g);
     setCopied({ ok, text: ok ? `Copied to clipboard (${tag})` : "Copy failed" });
     if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current);
     copiedTimer.current = window.setTimeout(() => setCopied(null), 1600);
@@ -60,8 +63,9 @@ export default function EventsScreen({ refreshGen }: Props) {
     );
   }
 
-  // Newest first (the file is append-only so we reverse the tail).
-  const events = [...data.events].reverse();
+  // Newest first (the file is append-only so we reverse the tail); repeats of
+  // one warn-only report (same rule + pid) collapse into one row.
+  const groups = groupEvents([...data.events].reverse());
   const now = Date.now() / 1000;
 
   return (
@@ -78,13 +82,14 @@ export default function EventsScreen({ refreshGen }: Props) {
         </div>
       )}
       {memProc && <ProcessMemoryPanel pid={memProc.pid} name={memProc.name} onClose={closeMem} />}
-      {events.map((e, idx) => (
+      {groups.map((g, idx) => (
         <EventRow
-          key={`${e.ts}-${idx}`}
-          event={e}
+          key={`${g.event.ts}-${idx}`}
+          event={g.event}
+          triaged={triage(g.event, mem, g)}
           now={now}
-          onCopy={() => onCopy(e)}
-          onShowMemory={memoryOffender(e) ? () => setMemProc(memoryOffender(e)) : undefined}
+          onCopy={() => onCopy(g)}
+          onShowMemory={memoryOffender(g.event) ? () => setMemProc(memoryOffender(g.event)) : undefined}
           expanded={expanded.has(idx)}
           onToggle={() =>
             setExpanded((cur) => {
@@ -104,12 +109,14 @@ export default function EventsScreen({ refreshGen }: Props) {
 // Severity triage
 // ─────────────────────────────────────────────────────────────────────
 
-type Severity = "critical" | "warning" | "info";
+/** "muted": a warning nobody is being told about (every owner snoozed / muted). */
+type Severity = "critical" | "warning" | "info" | "muted";
 
 const SEVERITY_COLOR: Record<Severity, string> = {
   critical: "var(--color-danger)",
   warning: "var(--color-warning)",
   info: "var(--color-text-tertiary)",
+  muted: "var(--color-text-tertiary)",
 };
 
 interface Triage {
@@ -124,6 +131,7 @@ interface Triage {
 
 function EventRow({
   event,
+  triaged,
   now,
   expanded,
   onToggle,
@@ -131,14 +139,16 @@ function EventRow({
   onShowMemory,
 }: {
   event: AuditEvent;
+  triaged: Triage;
   now: number;
   expanded: boolean;
   onToggle: () => void;
   onCopy: () => void;
   onShowMemory?: () => void;
 }) {
-  const { severity, tag, headline, detail } = triage(event);
+  const { severity, tag, headline, detail } = triaged;
   const color = SEVERITY_COLOR[severity];
+  const muted = severity === "muted";
   const ts = event.ts as number;
 
   return (
@@ -153,6 +163,7 @@ function EventRow({
           severity === "critical"
             ? "color-mix(in srgb, var(--color-danger) 8%, transparent)"
             : undefined,
+        opacity: muted ? 0.6 : undefined,
       }}
       onClick={onToggle}
       // Right-click = copy the whole event (no context menu), any kind.
@@ -173,7 +184,14 @@ function EventRow({
         <div className="flex-1 min-w-0">
           <div
             className={`text-xs truncate ${severity === "critical" ? "font-semibold" : "font-medium"}`}
-            style={{ color: severity === "critical" ? color : "var(--color-text-primary)" }}
+            style={{
+              color:
+                severity === "critical"
+                  ? color
+                  : muted
+                    ? "var(--color-text-secondary)"
+                    : "var(--color-text-primary)",
+            }}
           >
             {headline}
           </div>
@@ -220,10 +238,10 @@ function EventRow({
 // Event → triage mapping
 // ─────────────────────────────────────────────────────────────────────
 
-function triage(e: AuditEvent): Triage {
+export function triage(e: AuditEvent, mem?: MemWatchSnapshot | null, group?: EventGroup): Triage {
   switch (e.type) {
     case "kill_report":
-      return triageKill(e);
+      return nothingKilledByDesign(e) ? triageWarnOnly(e, mem ?? null, group) : triageKill(e);
     case "action":
       return triageAction(e);
     case "collector_health": {
@@ -298,6 +316,163 @@ function triageKill(e: AuditEvent): Triage {
   };
 }
 
+// ─────────────────────────────────────────────────────────────────────
+// Warn-only reports: a rule that TELLS, never kills
+// ─────────────────────────────────────────────────────────────────────
+//
+// The service writes a kill_report for every firing, including rules that by
+// config never kill: process-rss-cap in warn mode ('warn only (...action =
+// "warn")') and log-kind rules ("action.kind == 'log'"). killed=[] and
+// succeeded=false there are not a failure -- nothing was MEANT to die -- so they
+// read as warnings, never as "Kill skipped".
+
+const WARN_ONLY = /^warn only\b/;
+const LOG_ONLY = /^action\.kind == 'log'$/;
+
+function nothingKilledByDesign(e: AuditEvent): boolean {
+  const killed = e.killed as unknown[] | undefined;
+  if (killed && killed.length > 0) return false;
+  const why = String(e.skipped_reason ?? "");
+  return WARN_ONLY.test(why) || LOG_ONLY.test(why);
+}
+
+/** How a (warn-only) event was silenced when it was written: every owner that
+    could be told (not the "unattributed" share) carries `suppressed` still in
+    force at the event's ts. null = somebody was told / could have been. */
+export function silencedBy(e: AuditEvent): { by: string; until: number | null } | null {
+  const owners = ((e.owners as Array<Record<string, unknown>> | undefined) ?? []).filter(
+    (o) => o && o.kind !== "unattributed",
+  );
+  if (owners.length === 0) return null;
+  let first: { by: string; until: number | null } | null = null;
+  for (const o of owners) {
+    const s = o.suppressed as { by?: unknown; until?: unknown } | null | undefined;
+    if (!s || typeof s !== "object") return null;
+    const until = typeof s.until === "number" ? s.until : null;
+    if (until != null && typeof e.ts === "number" && until <= e.ts) return null;
+    first ??= { by: String(s.by ?? "silenced"), until };
+  }
+  return first;
+}
+
+/** One row of the list: an event, or a run of repeats of one warn-only report. */
+export interface EventGroup {
+  /** The newest event of the run (what the row shows and right-click copies). */
+  event: AuditEvent;
+  count: number;
+  firstTs: number;
+  lastTs: number;
+}
+
+/** Collapse repeats of a warn-only report -- same rule, same pid, same
+    silenced/loud state -- into one row placed at its newest event. Input and
+    output are newest first. Real kills, failures and everything else stay one
+    row each. */
+export function groupEvents(newestFirst: AuditEvent[]): EventGroup[] {
+  const out: EventGroup[] = [];
+  const byKey = new Map<string, EventGroup>();
+  for (const e of newestFirst) {
+    const ts = typeof e.ts === "number" ? e.ts : 0;
+    const key =
+      e.type === "kill_report" && nothingKilledByDesign(e) && typeof e.offender_pid === "number"
+        ? `${e.rule}|${e.offender_pid}|${silencedBy(e)?.by ?? "told"}`
+        : null;
+    const g = key != null ? byKey.get(key) : undefined;
+    if (g) {
+      g.count += 1;
+      g.firstTs = Math.min(g.firstTs, ts);
+      continue;
+    }
+    const row = { event: e, count: 1, firstTs: ts, lastTs: ts };
+    out.push(row);
+    if (key != null) byKey.set(key, row);
+  }
+  return out;
+}
+
+const SILENCE_WORD: Record<string, string> = { snooze: "snoozed", mute: "muted" };
+
+function hhmm(t: number): string {
+  return new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** hh:mm, prefixed with the date when `t` is not on the same day as `ref`. */
+function since(t: number, ref: number): string {
+  const d = new Date(t * 1000);
+  return d.toDateString() === new Date(ref * 1000).toDateString()
+    ? hhmm(t)
+    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${hhmm(t)}`;
+}
+
+/** A reading: always one decimal ("32.2 GB"). */
+function gb(v: number): string {
+  return `${(v / 1024 ** 3).toFixed(1)} GB`;
+}
+
+/** A configured line: whole GB stay whole ("32 GB"). */
+function gbLine(v: number): string {
+  const g = v / 1024 ** 3;
+  return Number.isInteger(g) ? `${g} GB` : `${g.toFixed(1)} GB`;
+}
+
+/** The offender's name / RSS / cap at the event's time: the event's own fields
+    when a service records them, else the peak /memwatch reading within 90 s. */
+function memReading(e: AuditEvent, mem: MemWatchSnapshot | null) {
+  const pid = e.offender_pid as number | undefined;
+  const proc = mem?.procs.find((p) => p.pid === pid);
+  let rss: number | null = typeof e.latest_value === "number" ? e.latest_value : null;
+  const exact = rss != null;
+  if (rss == null && proc && typeof e.ts === "number") {
+    // The rule reads RSS at its own moment; /memwatch samples once a minute and
+    // RSS hovers around the line, so take the PEAK sample within 90 s (on Chronos
+    // 2026-12-02 the nearest sample was under the line for 9 of 15 warnings; the
+    // peak within 90 s was over it for all 15).
+    for (const [t, v] of proc.points) {
+      if (Math.abs(t - e.ts) <= 90 && typeof v === "number" && (rss == null || v > rss)) rss = v;
+    }
+  }
+  const cap = (typeof e.threshold === "number" ? e.threshold : null) ?? proc?.threshold ?? null;
+  // The rule saw it OVER the line; a once-a-minute sample under it is just stale
+  // ("31.9 GB, over the 32 GB line" reads wrong), so say no number rather than that.
+  if (rss != null && cap != null && rss < cap) rss = null;
+  return {
+    name: (typeof e.offender_name === "string" ? e.offender_name : null) ?? proc?.name ?? null,
+    rss,
+    /** false: rss is a /memwatch sample near the event, not the rule's own reading. */
+    exact,
+    cap,
+  };
+}
+
+function triageWarnOnly(e: AuditEvent, mem: MemWatchSnapshot | null, group?: EventGroup): Triage {
+  const silenced = silencedBy(e);
+  const pid = e.offender_pid as number | null | undefined;
+  let tag = "WARN";
+  let headline: string;
+  if (e.signal === "process.rss_bytes") {
+    tag = "MEM";
+    const { name, rss, exact, cap } = memReading(e, mem);
+    const who = name ?? (typeof pid === "number" ? `pid ${pid}` : "a process");
+    const at = rss != null ? ` at ${exact ? "" : "~"}${gb(rss)},` : "";
+    headline =
+      cap != null
+        ? `Memory warning: ${who}${at} over the ${gbLine(cap)} per-process line — nothing killed`
+        : `Memory warning: ${who}${at} over the per-process memory line — nothing killed`;
+  } else {
+    const sig = e.signal ? signalDisplayName(String(e.signal)) : String(e.rule ?? "rule");
+    headline = `${sig} warning — nothing killed (log-only rule)`;
+  }
+  const bits: string[] = [];
+  if (group && group.count > 1) bits.push(`×${group.count} since ${since(group.firstTs, group.lastTs)}`);
+  if (silenced) {
+    const word = SILENCE_WORD[silenced.by] ?? `silenced (${silenced.by})`;
+    bits.push(silenced.until != null ? `${word} until ${hhmm(silenced.until)}` : word);
+  }
+  if (typeof pid === "number") bits.push(`pid ${pid}`);
+  if (e.rule) bits.push(`rule ${e.rule}`);
+  return { severity: silenced ? "muted" : "warning", tag, headline, detail: bits.join(" · ") };
+}
+
 function triageAction(e: AuditEvent): Triage {
   const kind = String(e.kind ?? "action");
   const kindVerb: Record<string, string> = {
@@ -344,8 +519,8 @@ function fmtSignalValue(signal: string, v: number): string {
 
 /** What right-click puts on the clipboard: the readable summary, then the
     full raw event, so a paste into a chat or an issue carries everything. */
-export function eventClipboardText(e: AuditEvent): string {
-  const { tag, headline, detail } = triage(e);
+export function eventClipboardText(e: AuditEvent, mem?: MemWatchSnapshot | null, group?: EventGroup): string {
+  const { tag, headline, detail } = triage(e, mem, group);
   const ts = typeof e.ts === "number" ? new Date(e.ts * 1000).toISOString() : "";
   return [`[${tag}] ${headline}`, detail, ts, "", JSON.stringify(e, null, 2)]
     .filter((line, i) => i >= 3 || line !== "")
