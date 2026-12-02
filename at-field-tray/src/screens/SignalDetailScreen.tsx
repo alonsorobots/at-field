@@ -6,6 +6,9 @@ import { usePolling } from "../lib/hooks";
 import {
   formatBytes,
   formatTimeOfDay,
+  MEAN_LINE_OPACITY,
+  MEAN_LINE_WIDTH_RATIO,
+  timeWeightedMean,
   formatValue as fmtUnit,
   rampForValue,
   rampGradientStops,
@@ -241,6 +244,9 @@ function DetailChart({
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
+  // Mean over the visible window (time-weighted; see timeWeightedMean).
+  const mean = timeWeightedMean(samples.map(([ts, v]) => [ts, v] as const));
+  const meanY = mean == null ? null : yFor(mean);
 
   // Y-axis ticks: 4 evenly spaced.
   const yTicks = [0, 0.33, 0.66, 1].map((t) => lo + t * yRange);
@@ -402,6 +408,21 @@ function DetailChart({
               TRIGGER {fmt(threshold!)}
             </text>
           </>
+        )}
+
+        {/* Mean line: the series' colour (gradient at that height), 25 %
+            opacity, thinner than the curve. */}
+        {meanY != null && (
+          <line
+            data-testid="mean-line"
+            x1={padL}
+            x2={width - padR}
+            y1={meanY}
+            y2={meanY}
+            stroke={stroke}
+            strokeWidth={1.25 * MEAN_LINE_WIDTH_RATIO}
+            strokeOpacity={MEAN_LINE_OPACITY}
+          />
         )}
 
         {/* Data line */}

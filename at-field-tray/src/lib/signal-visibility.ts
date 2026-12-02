@@ -13,6 +13,8 @@
  * on bad localStorage data.
  */
 
+import { persistSet } from "./persist";
+
 const KEY = "atfield.hidden_signals";
 const KEY_SEEN = "atfield.signals_seen";
 
@@ -100,7 +102,7 @@ function loadStringSet(key: string): Set<string> {
 function saveStringSet(key: string, value: Set<string>): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify([...value]));
+    persistSet(key, JSON.stringify([...value]));
   } catch {
     // Quota / privacy mode -- best-effort, swallow.
   }

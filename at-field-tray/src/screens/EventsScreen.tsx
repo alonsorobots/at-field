@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import ProcessMemoryPanel from "../components/ProcessMemoryPanel";
 import { api } from "../lib/api";
 import type { AuditEvent } from "../lib/api";
 import { extractScriptName, formatTimeAgo, formatTimeOfDay, signalDisplayName } from "../lib/format";
@@ -29,6 +30,19 @@ export default function EventsScreen({ refreshGen }: Props) {
   const eventsPollMs = Math.max(1000, baseMs * 2);
   const { data, reachable, refresh } = usePolling(() => api.events({ limit: 200 }), eventsPollMs);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  // Right-click copies an event (see copyEvent); this is the little
+  // confirmation that pops up for it.
+  const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+  const [memProc, setMemProc] = useState<{ pid: number; name: string | null } | null>(null);
+  const closeMem = useCallback(() => setMemProc(null), []);
+  const onCopy = async (e: AuditEvent) => {
+    const ok = await copyText(eventClipboardText(e));
+    const { tag } = triage(e);
+    setCopied({ ok, text: ok ? `Copied to clipboard (${tag})` : "Copy failed" });
+    if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(null), 1600);
+  };
 
   useEffect(() => {
     if (refreshGen != null && refreshGen > 0) refresh();
@@ -52,11 +66,25 @@ export default function EventsScreen({ refreshGen }: Props) {
 
   return (
     <div className="overflow-y-auto h-full p-3 space-y-1">
+      {copied && (
+        <div
+          role="status"
+          data-testid="copy-toast"
+          className="fixed bottom-4 right-4 z-50 px-3 py-1.5 rounded-md text-xs border shadow
+                     bg-[var(--color-surface-raised)] border-[var(--color-border-strong)]"
+          style={{ color: copied.ok ? "var(--color-text-primary)" : "var(--color-danger)" }}
+        >
+          {copied.text}
+        </div>
+      )}
+      {memProc && <ProcessMemoryPanel pid={memProc.pid} name={memProc.name} onClose={closeMem} />}
       {events.map((e, idx) => (
         <EventRow
           key={`${e.ts}-${idx}`}
           event={e}
           now={now}
+          onCopy={() => onCopy(e)}
+          onShowMemory={memoryOffender(e) ? () => setMemProc(memoryOffender(e)) : undefined}
           expanded={expanded.has(idx)}
           onToggle={() =>
             setExpanded((cur) => {
@@ -99,11 +127,15 @@ function EventRow({
   now,
   expanded,
   onToggle,
+  onCopy,
+  onShowMemory,
 }: {
   event: AuditEvent;
   now: number;
   expanded: boolean;
   onToggle: () => void;
+  onCopy: () => void;
+  onShowMemory?: () => void;
 }) {
   const { severity, tag, headline, detail } = triage(event);
   const color = SEVERITY_COLOR[severity];
@@ -123,6 +155,13 @@ function EventRow({
             : undefined,
       }}
       onClick={onToggle}
+      // Right-click = copy the whole event (no context menu), any kind.
+      onContextMenu={(ev) => {
+        ev.preventDefault();
+        onCopy();
+      }}
+      title="Click to expand · right-click to copy"
+      data-testid="event-row"
     >
       <div className="flex items-start gap-3 px-3 py-2">
         <span
@@ -144,6 +183,22 @@ function EventRow({
             </div>
           )}
         </div>
+        {onShowMemory && (
+          <button
+            type="button"
+            className="flex-shrink-0 self-center text-[10px] px-2 py-0.5 rounded border
+                       border-[var(--color-border-strong)] text-[var(--color-text-secondary)]
+                       hover:text-[var(--color-text-primary)] hover:border-[var(--color-accent)]"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              onShowMemory();
+            }}
+            title="This process's memory over time"
+            data-testid="memory-trend-button"
+          >
+            Memory trend
+          </button>
+        )}
         <div className="text-right flex-shrink-0 leading-tight">
           <div className="text-[11px] text-[var(--color-text-secondary)]">{formatTimeAgo(ts, now)}</div>
           <div className="text-[10px] text-[var(--color-text-tertiary)] font-mono">{formatTimeOfDay(ts)}</div>
@@ -281,4 +336,61 @@ function fmtSignalValue(signal: string, v: number): string {
   if (/_w$/.test(signal)) return `${v.toFixed(0)} W`;
   if (/_volts$/.test(signal)) return `${v.toFixed(2)} V`;
   return v.toFixed(0);
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Copy (right-click) and memory-warning helpers
+// ─────────────────────────────────────────────────────────────────────
+
+/** What right-click puts on the clipboard: the readable summary, then the
+    full raw event, so a paste into a chat or an issue carries everything. */
+export function eventClipboardText(e: AuditEvent): string {
+  const { tag, headline, detail } = triage(e);
+  const ts = typeof e.ts === "number" ? new Date(e.ts * 1000).toISOString() : "";
+  return [`[${tag}] ${headline}`, detail, ts, "", JSON.stringify(e, null, 2)]
+    .filter((line, i) => i >= 3 || line !== "")
+    .join("\n");
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Same rule as the service's memwatch.is_memory_signal. */
+function isMemorySignal(signal: unknown): boolean {
+  const s = String(signal ?? "");
+  return !s.includes("vram") && ["process.rss", "ram_", "commit", "swap", "pagefile"].some((m) => s.includes(m));
+}
+
+/** {pid, name} when this event is a memory rule naming a process (0.4.37+
+    puts offender_pid on every kill_report, warn-only ones included). */
+export function memoryOffender(e: AuditEvent): { pid: number; name: string | null } | null {
+  if (e.type !== "kill_report" || !isMemorySignal(e.signal)) return null;
+  const pid = e.offender_pid;
+  if (typeof pid !== "number") return null;
+  const root = e.kill_root as { pid?: number; name?: string } | null | undefined;
+  const name =
+    (typeof e.offender_name === "string" ? e.offender_name : null) ??
+    (root && root.pid === pid ? root.name ?? null : null);
+  return { pid, name };
 }

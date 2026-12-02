@@ -150,39 +150,72 @@ export function isDefaultDisplaySignal(wire: string): boolean {
 // ─────────────────────────────────────────────────────────────────────
 
 /**
- * Rank a signal by how much an operator should care about it, lowest =
- * most important. The ordering follows "severity of what happens if this
- * goes bad":
+ * Default display order of the signal tiles, lowest rank first. This is the
+ * order the OPERATOR LOOKS AT things (user, 2026-12-01: "CPU temp and GPU
+ * utilization are what I look at most"), not a severity ranking:
  *
- *   thermal (hardware damage / hard shutdown)
- *     → memory exhaustion (a crashed run loses hours of work)
- *       → load & power (informational; high is usually *expected*)
- *         → forensic (page file, voltages — logged, rarely glance-acted-on)
+ *   0  CPU temperature                    -- the most-watched number
+ *   1  GPU utilization (per card)         -- "is the GPU actually working?"
+ *   2  GPU temperatures (core, memory junction / hot spot)
+ *   3  any other temperature sensor
+ *   4  system memory: RAM used, then committed memory
+ *   5  GPU memory (VRAM used)
+ *   6  CPU load
+ *   7  power (GPU board power, CPU package power)
+ *   8  the rest: process counts, fault rates, commit limit, unknowns
+ *   9  page file, voltages (hidden by default)
  *
- * Used for the default Signals tile order AND the Rules list order so the
- * two screens agree on what's at the top. Ties break on the wire name,
- * which naturally keeps gpu.0 ahead of gpu.1 and groups voltage rails.
+ * Inside a tier, GPU signals sort by CARD INDEX first (numerically, so
+ * gpu.2 < gpu.10), then by the metric order below -- each card's readings
+ * stay together (GPU 0 core, GPU 0 junction, GPU 1 core, GPU 1 junction).
+ * Remaining ties break on the wire name.
+ *
+ * Shared by the Signals grid, the category tabs and the Rules list so every
+ * screen agrees on what is at the top. Changing this changes the DEFAULT
+ * only; a user's own drag order is kept (see signal-order.ts for the rule).
  */
 export function signalPriorityRank(s: string): number {
-  if (s.includes("mem_junction_temp_c")) return 0; // VRAM hot-spot — the marquee
-  if (s.includes("core_temp_c")) return 1; // GPU core temp
-  if (s.includes("cpu") && s.includes("package_temp_c")) return 2; // CPU package temp
-  if (s.includes("temp_c")) return 3; // any other thermal sensor
-  if (s.includes("vram_used")) return 4; // GPU memory pressure (OOM)
-  if (s.includes("ram_used")) return 5; // system RAM pressure
-  if (s.includes("commit")) return 6; // commit charge — the real Windows OOM predictor
-  if (s === "system.cpu_used_percent") return 6.5; // CPU load — between RAM pressure and GPU power
-  if (s.includes("power_w")) return 7; // GPU power draw
-  if (s.includes("util_percent")) return 8; // GPU utilization
-  if (s.endsWith(".processes") || s === "gpu.processes") return 9; // process count
-  if (s.includes("swap_used")) return 10; // page file (hidden by default)
-  if (s.endsWith("_volts")) return 11; // rail / Vcore voltages (hidden by default)
-  return 9.5; // unknown: just below the load tier
+  if (s === "system.cpu_package_temp_c" || (s.includes("cpu") && s.endsWith("_temp_c"))) return 0;
+  if (/^gpu\.\d+\.util_percent$/.test(s)) return 1;
+  if (/^gpu\.\d+\..*_temp_c$/.test(s)) return 2;
+  if (s.endsWith("_temp_c")) return 3;
+  if (s === "system.ram_used_percent" || s === "system.commit_percent") return 4;
+  if (s.includes("vram_used")) return 5;
+  if (s === "system.cpu_used_percent") return 6;
+  if (s.endsWith("power_w")) return 7;
+  if (s.includes("swap_used") || s.endsWith("_volts")) return 9;
+  return 8;
 }
 
-/** Comparator form of {@link signalPriorityRank}. */
+/** Within-tier order of a signal's metric (smaller first). */
+const METRIC_ORDER: readonly string[] = [
+  "system.ram_used_percent", // RAM before commit
+  "system.commit_percent",
+  "core_temp_c", // GPU core before its memory junction / hot spot
+  "mem_junction_temp_c",
+  "hotspot_temp_c",
+];
+function metricOrder(s: string): number {
+  for (let i = 0; i < METRIC_ORDER.length; i++) {
+    const m = METRIC_ORDER[i];
+    if (s === m || s.endsWith(`.${m}`)) return i;
+  }
+  return METRIC_ORDER.length;
+}
+
+function gpuIndex(s: string): number {
+  const m = /^gpu\.(\d+)\./.exec(s);
+  return m ? Number(m[1]) : -1; // system / fleet-wide signals ahead of per-card ones
+}
+
+/** Comparator form of {@link signalPriorityRank} (see there for the order). */
 export function compareSignalPriority(a: string, b: string): number {
-  return signalPriorityRank(a) - signalPriorityRank(b) || a.localeCompare(b);
+  return (
+    signalPriorityRank(a) - signalPriorityRank(b) ||
+    gpuIndex(a) - gpuIndex(b) ||
+    metricOrder(a) - metricOrder(b) ||
+    a.localeCompare(b)
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -653,3 +686,36 @@ export function tierDescription(tier: ProfileTier): string {
       return "extra headroom; only fires on clear hardware distress";
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// Mean line (every time-series graph, user 2026-12-01)
+// ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Time-weighted mean of a series over its own span: the trapezoid integral
+ * divided by the elapsed time, so a burst of closely-spaced samples does not
+ * outweigh a long quiet stretch sampled sparsely (the history API thins old
+ * data). Falls back to the plain mean when the timestamps carry no span
+ * (index-only series, or all points at one instant). Non-finite values are
+ * skipped. null for an empty series.
+ */
+export function timeWeightedMean(points: ReadonlyArray<readonly [number, number]>): number | null {
+  const pts = points.filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+  if (pts.length === 0) return null;
+  if (pts.length === 1) return pts[0][1];
+  let area = 0;
+  let span = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dt = pts[i][0] - pts[i - 1][0];
+    if (dt <= 0) continue;
+    area += ((pts[i][1] + pts[i - 1][1]) / 2) * dt;
+    span += dt;
+  }
+  if (span <= 0) return pts.reduce((s, [, v]) => s + v, 0) / pts.length;
+  return area / span;
+}
+
+/** Mean-line styling shared by every chart: the series' own colour at 25 %
+    opacity, ~0.65x the series stroke width. */
+export const MEAN_LINE_OPACITY = 0.25;
+export const MEAN_LINE_WIDTH_RATIO = 0.65;

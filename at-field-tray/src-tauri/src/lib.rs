@@ -4,6 +4,7 @@
 mod autostart;
 #[cfg(windows)]
 mod caption_color;
+mod prefs_store;
 #[cfg(windows)]
 mod service_installer;
 mod warn_gate;
@@ -324,6 +325,13 @@ pub fn run() {
         service_installer::install_service,
         service_installer::uninstall_service,
         caption_color::set_caption_color,
+        prefs_store::prefs_load,
+        prefs_store::prefs_set,
+    ]);
+    #[cfg(not(windows))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        prefs_store::prefs_load,
+        prefs_store::prefs_set,
     ]);
 
     builder

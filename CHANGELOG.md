@@ -7,6 +7,45 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.4.38] - 2026-12-01 (service 0.4.38, tray 0.4.10)
+
+### Fixed
+
+- **Tray preferences survive a restart (the "EVA-01 won't save" bug on Demeter).** The theme WAS written
+  (six `atfield.theme = eva-01` records in the WebView2 store) and thrown away at every start: the
+  localStorage LevelDB log (`%LOCALAPPDATA%\dev.atfield.tray\EBWebView\Default\Local Storage\leveldb`)
+  held a torn record at byte 2243, and Chromium's recovery logs `dropping N bytes; Corruption: checksum
+  mismatch`, keeps only what precedes it, then REUSES and appends to that same log -- so every later write
+  was lost on the next start (13,455 bytes dropped at 16:15, 14,123 at 16:26). Chronos's tray store has the
+  same corruption; only the theme made it visible. Every tray preference (theme, tile order, hidden tiles,
+  category tab, poll rate) is now mirrored to `%LOCALAPPDATA%\dev.atfield.tray\prefs.json` (temp file +
+  rename) and that copy wins at startup; the first start seeds it from whatever localStorage still holds.
+- The tray's Rust bridge was unreachable in the real app (`window.__TAURI__` needs `withGlobalTauri`,
+  which this app never set), so the in-app service install/uninstall/status calls silently degraded to
+  "not in Tauri". It now uses `@tauri-apps/api` (`__TAURI_INTERNALS__`).
+- A saved drag order was never applied: the grid started from an empty list on every mount and the first
+  poll re-sorted everything by the default.
+
+### Changed
+
+- **Signal tiles in the order you look at them** (user 2026-12-01): CPU temperature, GPU utilization (per
+  card), GPU temperatures (each card's core then memory junction / hot spot, card 0 then 1), RAM then
+  committed memory, VRAM, CPU load, power, then the rest. The category tabs follow the same order
+  (All, Temp, CPU, GPU, Memory, Other) and so does the Rules list. A saved order that is just the old
+  default is migrated to the new one; a customised order is kept and new signals slot in by priority
+  (rule documented in `lib/signal-order.ts`).
+
+### Added
+
+- **Mean line on every tray graph** (tiles, detail chart, process memory): time-weighted mean over the
+  visible window, series colour at 25 % opacity, 0.65x the series stroke.
+- **Right-click an event to copy it** (summary + the full raw event), with a small "Copied" toast.
+- **Per-process memory graph from a memory warning.** A memory rule's event (process-rss-cap, RAM /
+  commit / swap offender) has a "Memory trend" button: RSS and private bytes over time with the cap
+  line. Served by the new `GET /memwatch[?pid=N]`: `memwatch.MemWatch` now also keeps its readings
+  locally (one a minute, <= 360 per process, <= 16 processes, a recycled pid starts fresh), sampled by
+  the tick loop even with telemetry off -- no psutil call when nothing is watched.
+
 ## [0.4.37] - 2026-12-01
 
 ### Added

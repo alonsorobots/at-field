@@ -16,6 +16,8 @@
  * would be overkill for two scalars.
  */
 
+import { persistSet } from "./persist";
+
 const NS = "atfield.";
 const KEY_POLL_INTERVAL_MS = `${NS}pollIntervalMs`;
 
@@ -47,7 +49,7 @@ export function setPollIntervalMs(value: number): number {
   const clamped = clampPollIntervalMs(value);
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(KEY_POLL_INTERVAL_MS, String(clamped));
+      persistSet(KEY_POLL_INTERVAL_MS, String(clamped));
     } catch {
       // localStorage can fail in odd webview configurations; the
       // session-scoped value still applies, just won't persist.

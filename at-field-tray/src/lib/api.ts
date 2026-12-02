@@ -231,6 +231,26 @@ export interface EventsSnapshot {
   count: number;
 }
 
+/** One process a memory rule named, with its memory history (GET /memwatch,
+    service 0.4.38). points: [unix_ts, rss_bytes, private_bytes|null]. */
+export interface MemWatchProc {
+  pid: number;
+  name: string | null;
+  rule: string | null;
+  signal: string | null;
+  /** Bytes for process.rss_bytes (the per-process cap); a percent for a
+      RAM / commit rule's offender (not comparable to bytes -- not drawn). */
+  threshold: number | null;
+  /** Still being sampled (false once it exited or aged out). */
+  watched: boolean;
+  points: [number, number | null, number | null][];
+}
+
+export interface MemWatchSnapshot {
+  procs: MemWatchProc[];
+  sample_every_s: number | null;
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Public API surface
 // ─────────────────────────────────────────────────────────────────────
@@ -244,6 +264,8 @@ export const api = {
       `/signals/history?signal=${encodeURIComponent(signal)}&hours=${hours}`,
     ),
   rules: () => jget<RulesSnapshot>("/rules"),
+  memwatch: (pid?: number) =>
+    jget<MemWatchSnapshot>(pid != null ? `/memwatch?pid=${pid}` : "/memwatch"),
   events: (params?: { since?: number; limit?: number }) => {
     const qs = new URLSearchParams();
     if (params?.since != null) qs.set("since", String(params.since));

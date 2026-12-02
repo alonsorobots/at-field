@@ -30,6 +30,7 @@ import {
 } from "../lib/format";
 import { getPollIntervalMs } from "../lib/preferences";
 import {
+  CATEGORY_TABS,
   loadActiveCategory,
   saveActiveCategory,
   type ActiveCategory,
@@ -88,14 +89,15 @@ export default function SignalsScreen({ rules, refreshGen, onSelectSignal }: Pro
     resolveOrder(liveSignals, compareSignalPriority),
   );
 
-  // When the live signal set changes (collectors come/go, config reloads),
-  // re-resolve the order so additions are appended and removals drop out.
+  // When the live signal set changes (collectors come/go, config reloads,
+  // and -- every time this screen mounts -- the FIRST poll arriving),
+  // re-resolve against the saved order. Before 2026-12-01 this extended the
+  // in-memory list instead, which started empty on every mount, so a user's
+  // drag order was never applied after the first sample. resolveOrder owns
+  // the saved-vs-default rule (lib/signal-order.ts).
   useEffect(() => {
     setOrder((prev) => {
-      const liveSet = new Set(liveSignals);
-      const surviving = prev.filter((s) => liveSet.has(s));
-      const newcomers = liveSignals.filter((s) => !surviving.includes(s)).sort(compareSignalPriority);
-      const next = [...surviving, ...newcomers];
+      const next = resolveOrder(liveSignals, compareSignalPriority);
       // Avoid a render cycle if nothing changed.
       if (next.length === prev.length && next.every((s, i) => s === prev[i])) {
         return prev;
@@ -220,16 +222,8 @@ export default function SignalsScreen({ rules, refreshGen, onSelectSignal }: Pro
   // Tab strip definitions. Kept declarative so the rendering loop stays
   // simple; "Other" is intentionally only surfaced when something would
   // actually appear under it (voltages on rigs with PSU sensors).
-  const tabs: { id: ActiveCategory; label: string }[] = [
-    { id: "all", label: "All" },
-    // Directly after All: "is anything cooking?" is the question this
-    // dashboard gets asked first, and it is not a per-device question.
-    { id: "temp", label: "Temp" },
-    { id: "gpu", label: "GPU" },
-    { id: "cpu", label: "CPU" },
-    { id: "memory", label: "Memory" },
-  ];
-  if (categoryCounts.other > 0) tabs.push({ id: "other", label: "Other" });
+  // Same order as the tiles (CATEGORY_TABS, lib/signal-category.ts).
+  const tabs = CATEGORY_TABS.filter((t) => t.id !== "other" || categoryCounts.other > 0);
 
   return (
     <div className="p-4 overflow-y-auto h-full">

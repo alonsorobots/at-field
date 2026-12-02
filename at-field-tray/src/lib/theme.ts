@@ -6,10 +6,14 @@
  * --color-* CSS variable. Sparklines, sliders, status dots, and surfaces
  * all repaint on the next style flush.
  *
- * Persistence: localStorage. The choice survives restarts and applies
+ * Persistence: localStorage, mirrored to disk by lib/persist.ts (WebView2's
+ * localStorage alone lost every theme pick on Demeter -- see there). The
+ * choice survives restarts and applies
  * before React hydrates so we don't flash the default theme on cold
  * boot (see applyStoredThemeEarly() called from main.tsx).
  */
+
+import { persistSet } from "./persist";
 
 export type ThemeId =
   | "tokyo-3"
@@ -222,7 +226,7 @@ export function getTheme(): ThemeId {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw === "nerv" || raw === "civvie") {
-      window.localStorage.setItem(STORAGE_KEY, "tokyo-3");
+      persistSet(STORAGE_KEY, "tokyo-3");
       return "tokyo-3";
     }
     if (isThemeId(raw)) return raw;
@@ -239,7 +243,7 @@ export function getTheme(): ThemeId {
  *  come from the JS ramp lookup, not CSS variables) can re-render. */
 export function setTheme(id: ThemeId): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, id);
+    persistSet(STORAGE_KEY, id);
   } catch {
     // Same caveat as above; we still want the in-memory swap to happen.
   }

@@ -1,5 +1,11 @@
 import { useId, useRef, useState } from "react";
-import { rampForValue, rampGradientStops } from "../lib/format";
+import {
+  MEAN_LINE_OPACITY,
+  MEAN_LINE_WIDTH_RATIO,
+  rampForValue,
+  rampGradientStops,
+  timeWeightedMean,
+} from "../lib/format";
 
 interface Point {
   /** unix seconds */
@@ -155,6 +161,10 @@ export default function Sparkline({
   // as "the data sits down here" and is unmistakable from the thin, dashed,
   // floating trigger line.
   const lastX = (points.length - 1) * xStep;
+
+  // Mean over the visible window (time-weighted; see timeWeightedMean).
+  const mean = timeWeightedMean(points.map((p) => [p.ts, p.value] as const));
+  const meanY = mean == null ? null : yFor(mean);
   const areaPoints = `${polyPoints} ${lastX.toFixed(1)},${height} 0,${height}`;
 
   // Threshold line: true position when in-frame, otherwise parked just
@@ -273,6 +283,21 @@ export default function Sparkline({
             strokeWidth={1}
             strokeDasharray="3 3"
             opacity={thresholdParked ? 0.3 : 0.6}
+          />
+        )}
+        {/* Mean line: same colour as the series (the vertical gradient gives
+            a horizontal line the series' own colour at that height), faint
+            and a little thinner than the curve. */}
+        {meanY != null && (
+          <line
+            data-testid="mean-line"
+            x1={0}
+            x2={width}
+            y1={meanY}
+            y2={meanY}
+            stroke={strokeColor}
+            strokeWidth={1.1 * MEAN_LINE_WIDTH_RATIO}
+            strokeOpacity={MEAN_LINE_OPACITY}
           />
         )}
         <polyline

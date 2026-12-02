@@ -662,6 +662,7 @@ def run_service(
     # 0.4.37: processes a memory rule named, sampled into each telemetry row so the hub
     # can graph their trend (a warning alone is one number every 30 min).
     memwatch = MemWatch()
+    api_state.memwatch = memwatch      # GET /memwatch: the tray's per-process memory graph
     last_presence_state: bool | None = None  # None = not yet determined this run
     # When the idle signal last arrived. Seeded to startup so a sentinel left
     # behind by a PREVIOUS process is withdrawn on schedule rather than
@@ -803,6 +804,12 @@ def run_service(
             timer.phase("forensics")
             telemetry.maybe_report(sd, samples, credible=set(credible_samples),
                                    now_unix=tick_unix, procs_fn=memwatch.sample)
+            # 0.4.38: keep the local history filling even with telemetry off (one
+            # psutil call per watched process per minute; nothing when none is).
+            try:
+                memwatch.maybe_sample(tick_unix)
+            except Exception:  # noqa: BLE001 -- bookkeeping must never stop the tick
+                _log.debug("memwatch sample failed", exc_info=True)
             timer.phase("telemetry")
 
             # Evaluate

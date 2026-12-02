@@ -279,6 +279,9 @@ class ServiceState:
         # Snooze/mute store (agent notifications), set by the service; drill requests
         # (pids of `atf notify-drill --live` processes) for the tick loop to serve.
         self.notify_prefs: Any = None
+        # memwatch.MemWatch, set by the service (0.4.38): per-process memory
+        # history of the processes a memory rule named, for GET /memwatch.
+        self.memwatch: Any = None
         self._drills: list[int] = []
 
         # Latest sample per signal, with wall-clock when the tick loop saw it.
@@ -1422,6 +1425,11 @@ def make_handler(state: ServiceState) -> type[BaseHTTPRequestHandler]:
                     limit = max(1, min(_EVENTS_MAX_LIMIT, limit))
                     events = _tail_events(state.events_path(), since=since, limit=limit)
                     self._send_json({"events": events, "count": len(events)})
+                elif path == "/memwatch":
+                    mw = state.memwatch
+                    pid = _maybe_int(qs.get("pid"))
+                    self._send_json(mw.snapshot(pid) if mw is not None
+                                    else {"procs": [], "sample_every_s": None})
                 elif path == "/notify/prefs":
                     prefs = state.notify_prefs
                     self._send_json({"prefs": prefs.snapshot() if prefs else []})

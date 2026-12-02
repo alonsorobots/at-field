@@ -24,14 +24,20 @@ export interface ServiceStatus {
   install_script: string | null;
 }
 
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+
 interface TauriBridge {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
-function getTauri(): TauriBridge | null {
+export function getTauri(): TauriBridge | null {
   if (typeof window === "undefined") return null;
-  const w = window as unknown as { __TAURI__?: { core?: TauriBridge } };
-  // Tauri 2 exposes invoke under window.__TAURI__.core.invoke.
+  const w = window as unknown as { __TAURI__?: { core?: TauriBridge }; __TAURI_INTERNALS__?: unknown };
+  // window.__TAURI__ exists only with app.withGlobalTauri, which this app
+  // does not set -- so until 2026-12-01 this bridge returned null inside the
+  // real tray and every Rust command here was unreachable. Tauri 2 ALWAYS
+  // injects __TAURI_INTERNALS__; @tauri-apps/api's invoke() rides on it.
+  if (w.__TAURI_INTERNALS__ != null) return { invoke: tauriInvoke };
   return w.__TAURI__?.core ?? null;
 }
 
