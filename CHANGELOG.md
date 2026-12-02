@@ -31,9 +31,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **Signal tiles in the order you look at them** (user 2026-12-01): CPU temperature, GPU utilization (per
   card), GPU temperatures (each card's core then memory junction / hot spot, card 0 then 1), RAM then
   committed memory, VRAM, CPU load, power, then the rest. The category tabs follow the same order
-  (All, Temp, CPU, GPU, Memory, Other) and so does the Rules list. A saved order that is just the old
-  default is migrated to the new one; a customised order is kept and new signals slot in by priority
-  (rule documented in `lib/signal-order.ts`).
+  (All, Temp, CPU, GPU, Memory, Other) and so does the Rules list. A drag order saved by an older tray
+  is dropped (those trays never displayed it -- measured headless: tray 0.4.9 shows the default whatever
+  is saved), so everyone lands on the new default; an order dragged from now on is kept, and a new signal
+  slots in by priority instead of at the bottom (rule documented in `lib/signal-order.ts`).
 
 ### Added
 
