@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { api } from "../lib/api";
 import type { RulesSnapshot, SignalHistorySnapshot } from "../lib/api";
@@ -10,8 +10,10 @@ import {
   rollingAverage,
   DETAIL_RAW_TEAL_MIX,
   DETAIL_RAW_OPACITY,
-  DETAIL_RAW_GLOW_STD,
+  DETAIL_RAW_HALOS,
   DETAIL_AVG_GLOW_STD,
+  niceBounds,
+  pixelSnappedWindow,
   formatValue as fmtUnit,
   rampForValue,
   rampGradientStops,
@@ -210,7 +212,6 @@ export function DetailChart({
   const uid = useId().replace(/:/g, "");
   const gradientId = `detail-chart-grad-${uid}`;
   const rawGradientId = `detail-chart-raw-grad-${uid}`;
-  const rawGlowId = `detail-chart-raw-glow-${uid}`;
   const bloomId = `detail-chart-bloom-${uid}`;
   const width = 1000;
   const height = 360;
@@ -221,10 +222,29 @@ export function DetailChart({
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
+  // Rendered width in DEVICE pixels (the SVG stretches to its box), so the
+  // time axis can scroll by whole device pixels -- see pixelSnappedWindow.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [devW, setDevW] = useState(0);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => setDevW(el.clientWidth * (window.devicePixelRatio || 1));
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, []);
+
   const samples = data.samples;
-  const tsLo = samples[0][0];
-  const tsHi = samples[samples.length - 1][0];
-  const tRange = Math.max(1, tsHi - tsLo);
+  const tsHiData = samples[samples.length - 1][0];
+  // Fixed span (the range asked for, not the span the samples happen to
+  // cover) and an origin that advances in whole device pixels: a new sample
+  // no longer slides every point by a fraction of a pixel (the shimmer).
+  const tRange = Math.max(1, (data.hours || 0) * 3600 || tsHiData - samples[0][0]);
+  const plotDevPx = devW > 0 ? (devW * innerW) / width : innerW;
+  const { lo: tsLo } = pixelSnappedWindow(tsHiData, tRange, plotDevPx);
+  const plotClipId = `detail-chart-clip-${uid}`;
 
   let lo = Infinity;
   let hi = -Infinity;
@@ -240,24 +260,25 @@ export function DetailChart({
     hi += 1;
     lo -= 1;
   }
-  // Pad y-range slightly so the line never touches the top/bottom border.
+  // Pad y-range slightly so the line never touches the top/bottom border,
+  // then round outward to nice steps so small min/max changes don't
+  // rescale the whole chart from one tick to the next.
   const yPad = (hi - lo) * 0.08;
-  lo -= yPad;
-  hi += yPad;
+  ({ lo, hi } = niceBounds(lo - yPad, hi + yPad));
   const yRange = hi - lo;
 
   const xFor = (ts: number) => padL + ((ts - tsLo) / tRange) * innerW;
   const yFor = (v: number) => padT + (1 - (v - lo) / yRange) * innerH;
 
   const polyPoints = samples
-    .map(([ts, v]) => `${xFor(ts).toFixed(1)},${yFor(v).toFixed(1)}`)
+    .map(([ts, v]) => `${xFor(ts).toFixed(3)},${yFor(v).toFixed(3)}`)
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
   // Centred rolling average (time-weighted ~1 min, wider where the history
   // is thinned to 60 s samples; see rollingAverage).
   const roll = useMemo(() => rollingAverage(samples), [samples]);
-  const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ");
+  const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(3)},${yFor(r.value).toFixed(3)}`).join(" ");
   const rollAt = (ts: number) => roll.find((r) => r.ts === ts);
 
   // Y-axis ticks: 4 evenly spaced.
@@ -311,7 +332,7 @@ export function DetailChart({
     : "var(--color-accent)";
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full" ref={boxRef}>
       <motion.svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-full"
@@ -345,12 +366,16 @@ export function DetailChart({
           {/* CRT phosphor bloom (Magi terminal aesthetic). Slightly
               larger stdDeviation than the tile sparkline because this
               chart has more vertical real estate and a thicker stroke. */}
+          {/* The plot area: points just left of the snapped window edge are
+              clipped instead of drawn over the axis labels. */}
+          <clipPath id={plotClipId}>
+            <rect x={padL} y={0} width={innerW} height={height} />
+          </clipPath>
           {/* Single-graph glows (user 2026-12-01: "way more glow" on both
               lines). The average: a tight halo plus a wide one, each merged
-              twice so the glow is clearly visible. The raw line: one soft
-              halo; its 20 % stroke opacity scales the halo with it, so it
-              stays a faint teal haze. */}
-          <filter id={bloomId} data-testid="avg-glow" x="-10%" y="-20%" width="120%" height="140%">
+              twice so the glow is clearly visible. (The raw line's haze is
+              drawn with wide strokes, see below.) */}
+          <filter id={bloomId} data-testid="avg-glow" filterUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
             <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_AVG_GLOW_STD[0]} result="tight" />
             <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_AVG_GLOW_STD[1]} result="wide" />
             <feMerge>
@@ -358,14 +383,6 @@ export function DetailChart({
               <feMergeNode in="wide" />
               <feMergeNode in="tight" />
               <feMergeNode in="tight" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id={rawGlowId} data-testid="raw-glow" x="-10%" y="-20%" width="120%" height="140%">
-            <feGaussianBlur in="SourceGraphic" stdDeviation={DETAIL_RAW_GLOW_STD} result="halo" />
-            <feMerge>
-              <feMergeNode in="halo" />
-              <feMergeNode in="halo" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
@@ -448,13 +465,33 @@ export function DetailChart({
 
         {/* SINGLE-GRAPH VIEW: the AVERAGE is the prominent line (user
             2026-12-01). The raw data is the faint one -- the series'
-            gradient nudged toward teal, 20 % opacity, a soft haze, thinner --
+            gradient nudged toward teal, 15 % opacity, a soft haze, thinner --
             and the average is drawn on top of it in the series' normal
             gradient at full opacity with the phosphor bloom. The raw line is
             blended DETAIL_RAW_TEAL_MIX toward teal so it reads as teal, not
             as a dim copy of the series colour. Widths are
             swapped with the roles (average DETAIL_STROKE, raw 0.65x of it)
             so the prominent line is also the heavier one. */}
+        <g clipPath={`url(#${plotClipId})`}>
+        {/* The raw line's glow: wide faint copies of the same path softened
+            by a CSS blur, NOT an SVG feGaussianBlur. Measured 2026-12-02
+            (frame diffs of the live-scrolling chart): an SVG blur over this
+            dense 1 Hz line, and plain wide strokes too, changed ~2 % of the
+            chart on every 1 px scroll; a CSS blur is applied in device space
+            and shifts cleanly (0.1 %, same as no glow at all). */}
+        {DETAIL_RAW_HALOS.map(([w, a, blurPx], i) => (
+          <polyline
+            key={`halo${i}`}
+            data-testid="raw-glow"
+            points={polyPoints}
+            fill="none"
+            style={{ stroke: `url(#${rawGradientId})`, filter: `blur(${blurPx}px)` }}
+            strokeWidth={w}
+            strokeOpacity={DETAIL_RAW_OPACITY * a}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        ))}
         <polyline
           data-testid="raw-line"
           points={polyPoints}
@@ -464,7 +501,6 @@ export function DetailChart({
           strokeOpacity={DETAIL_RAW_OPACITY}
           strokeLinejoin="round"
           strokeLinecap="round"
-          filter={`url(#${rawGlowId})`}
         />
         {roll.length > 1 && (
           <polyline
@@ -478,6 +514,7 @@ export function DetailChart({
             filter={`url(#${bloomId})`}
           />
         )}
+        </g>
 
         {/* Hover crosshair */}
         {hover != null && hoverSample && (

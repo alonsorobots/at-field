@@ -81,12 +81,20 @@ describe("rolling average is drawn on top, in its teal-shifted colour", () => {
     expect(avg.getAttribute("stroke-opacity")).toBeNull();
     const bloom = /url\(#([^)]+)\)/.exec(avg.getAttribute("filter")!)![1];
     expect(el.querySelector(`filter[id="${bloom}"] feGaussianBlur`)).not.toBeNull();
-    // user 2026-12-01: raw 20 % with its own soft glow; the average's glow much
+    // user 2026-12-01: raw 15 % with its own soft haze; the average's glow much
     // stronger (two halos, each merged twice).
-    expect(raw.getAttribute("stroke-opacity")).toBe("0.2");
-    const rawGlow = el.querySelector(`filter[id="${/url\(#([^)]+)\)/.exec(raw.getAttribute("filter")!)![1]}"]`)!;
-    expect(rawGlow.querySelectorAll("feGaussianBlur")).toHaveLength(1);
-    expect(rawGlow.querySelectorAll("feMergeNode").length).toBeGreaterThanOrEqual(3);
+    expect(raw.getAttribute("stroke-opacity")).toBe("0.15");
+    // the raw haze is wide faint strokes with a CSS blur (an SVG blur filter on it shimmered when scrolling)
+    expect(raw.getAttribute("filter")).toBeNull();
+    const halos = [...el.querySelectorAll('[data-testid="raw-glow"]')];
+    expect(halos.length).toBe(2);
+    for (const h of halos) {
+      expect(h.getAttribute("filter")).toBeNull();
+      expect((h as SVGElement).style.filter).toMatch(/^blur\(/);
+      expect(h.getAttribute("points")).toBe(raw.getAttribute("points"));
+      expect(Number(h.getAttribute("stroke-width"))).toBeGreaterThan(Number(raw.getAttribute("stroke-width")));
+      expect(Number(h.getAttribute("stroke-opacity"))).toBeLessThan(0.15);
+    }
     const avgGlow = el.querySelector(`filter[id="${bloom}"]`)!;
     const stds = [...avgGlow.querySelectorAll("feGaussianBlur")].map((b) => Number(b.getAttribute("stdDeviation")));
     expect(stds.length).toBe(2);
@@ -207,5 +215,34 @@ describe("average styling + hover (user 2026-12-01: 50 %, glow, hover = real vs 
     expect(rows.map((r) => r.textContent?.split(" ")[0])).toEqual(["real", "avg", rows[2].textContent?.split(" ")[0]]);
     expect(rows[2].className).toContain("text-[9px]");
     expect(tip.textContent).not.toMatch(/trigger|ago|⚠|min avg/);
+  });
+});
+
+describe("single-graph chart scrolls by whole pixels (shimmer fix, 2026-12-02)", () => {
+  function xOf(el: HTMLElement, idx: number): number {
+    const pts = (el.querySelector('[data-testid="raw-line"]') as SVGElement).getAttribute("points")!.split(" ");
+    return Number(pts[idx].split(",")[0]);
+  }
+  it("a fixed sample moves by 0 or a whole pixel when one new 1 Hz sample arrives", () => {
+    const mk = (T: number) => {
+      const samples: [number, number][] = [];
+      for (let t = T - 3600; t <= T; t++) samples.push([t, 70 + ((t * 7919) % 13)]);
+      return { signal: "x", hours: 1, now: T, unit: "", source: "t", count: samples.length, samples };
+    };
+    const shifts: number[] = [];
+    for (let T = 1_796_000_000; T < 1_796_000_012; T++) {
+      const a = render(<DetailChart data={mk(T)} threshold={null} fmt={(v) => v.toFixed(1)} />);
+      const xa = xOf(a, 3000); // sample at T - 600
+      host?.remove();
+      const b = render(<DetailChart data={mk(T + 1)} threshold={null} fmt={(v) => v.toFixed(1)} />);
+      const xb = xOf(b, 2999); // the same timestamp, one index earlier
+      host?.remove();
+      shifts.push(xa - xb);
+    }
+    // jsdom has no layout, so one "pixel" is one viewBox unit here; the
+    // unsnapped chart moved 928/3600 = 0.26 of one on every tick.
+    for (const s of shifts) expect(Math.abs(s - Math.round(s))).toBeLessThan(0.002);
+    expect(shifts.some((s) => Math.round(s) === 0)).toBe(true);
+    expect(shifts.some((s) => Math.round(s) === 1)).toBe(true);
   });
 });

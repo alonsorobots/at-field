@@ -785,11 +785,18 @@ export const AVG_TEAL_MIX = 0.3;
 /** Single-graph view: the RAW line is the faint teal one (user 2026-12-01:
     "REAL = teal"), blended far enough that it reads as teal, not dim green. */
 export const DETAIL_RAW_TEAL_MIX = 0.75;
-/** Single-graph view (user 2026-12-01): raw line opacity (was 50 %) and
+/** Single-graph view (user 2026-12-01): raw line opacity (50 % -> 20 % -> 15 %) and
     glow sizes in viewBox units (the chart is 1000 x 360). The average gets
-    a tight + a wide halo; the raw line one soft halo. */
-export const DETAIL_RAW_OPACITY = 0.2;
-export const DETAIL_RAW_GLOW_STD = 3;
+    a tight + a wide blur halo; the raw line wide faint strokes (below). */
+export const DETAIL_RAW_OPACITY = 0.15;
+/** The raw line's haze: [stroke width (viewBox units), opacity relative to
+    DETAIL_RAW_OPACITY, CSS blur px] of the wide strokes drawn under it (a
+    CSS blur, not an SVG filter -- see SignalDetailScreen: the SVG blur on
+    this line shimmered when the chart scrolled). */
+export const DETAIL_RAW_HALOS: readonly (readonly [number, number, number])[] = [
+  [6, 0.35, 3],
+  [3, 0.6, 1.5],
+];
 export const DETAIL_AVG_GLOW_STD: readonly [number, number] = [2.5, 7];
 
 /**
@@ -818,3 +825,46 @@ export function tealShift(color: string, mix: number = AVG_TEAL_MIX): string {
     (teal-tinted) colour merged under it -- the same recipe as the data line's
     phosphor bloom, applied to that one line only. In viewBox units. */
 export const AVG_GLOW_STD = 1.4;
+
+// ─────────────────────────────────────────────────────────────────────
+// Scrolling-chart stability (single-graph "shimmer", user 2026-12-01)
+// ─────────────────────────────────────────────────────────────────────
+
+/**
+ * The visible time window of a scrolling chart, snapped so that it only
+ * ever advances by WHOLE device pixels.
+ *
+ * Measured cause of the shimmer: the 1 h chart maps 3600 s onto ~900 px, so
+ * each 1 Hz sample slid every point 0.25 px left; the anti-aliased lines
+ * and their Gaussian glows were resampled at a new sub-pixel phase every
+ * tick and ~12 % of the chart's pixels changed per frame although nothing
+ * but the right edge was new. Here the right edge is rounded UP to a
+ * multiple of q = rangeS / plotDevicePx seconds (one device pixel of time):
+ * between crossings the window does not move at all, and at a crossing it
+ * moves by exactly one pixel, so every existing point lands on the same
+ * sub-pixel phase as before and rasterises identically.
+ */
+export function pixelSnappedWindow(
+  tsHi: number,
+  rangeS: number,
+  plotDevicePx: number,
+): { lo: number; hi: number; secPerPx: number } {
+  const px = plotDevicePx > 0 ? plotDevicePx : 1;
+  const q = rangeS / px;
+  const hi = Math.ceil(tsHi / q - 1e-9) * q;
+  return { lo: hi - rangeS, hi, secPerPx: q };
+}
+
+/**
+ * Round a value range outward to "nice" steps (1 / 2 / 2.5 / 5 x 10^k, about
+ * `divisions` of them), so a min or max that wiggles by a fraction does not
+ * rescale -- and re-raster -- the whole chart every tick.
+ */
+export function niceBounds(lo: number, hi: number, divisions = 4): { lo: number; hi: number } {
+  const span = hi - lo;
+  if (!(span > 0) || !Number.isFinite(span)) return { lo, hi };
+  const raw = span / divisions;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag;
+  return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step };
+}

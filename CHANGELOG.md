@@ -48,6 +48,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   teal, 20 % opacity, a soft glow that stays a faint haze, 0.52). Where the history is coarser (60 s samples in the 24 h view, a
   reading a minute for process memory) the window widens to 3 sample gaps (3 min) so it always spans >= 2
   samples. Hover shows only "real" and "avg" (the single-graph view adds the time in small print).
+- **Single-graph view no longer shimmers as it scrolls** (user 2026-12-02). Measured with consecutive
+  headless frames at the real 1 Hz cadence: 10.1 % of the chart's pixels changed every second that neither
+  stayed put nor scrolled by a whole pixel -- 3600 s mapped onto ~900 px slid every point 0.25 px per
+  sample, so the anti-aliased lines and their blurs were resampled at a new sub-pixel phase each tick. The
+  time axis now advances in whole device pixels (`pixelSnappedWindow`: still for ~4 s, then exactly 1 px),
+  the y range is rounded to nice steps (`niceBounds`) so small min/max changes don't rescale it, the glow
+  filters use a fixed region, and the raw line's haze is wide strokes under a CSS blur (an SVG blur over
+  that dense line still changed ~2 % per pixel step). After: 0.10 % at DPR 1, 0.09 % at DPR 2. Raw line
+  opacity 20 % -> 15 %.
 - **Thinner graph lines:** tiles draw an even 1.1 px data line (non-scaling stroke; the stretched viewBox
   made it ~2 px on steep segments), the single-graph view 0.8 (was 1.25).
 - **Right-click an event to copy it** (summary + the full raw event), with a small "Copied" toast.
