@@ -175,7 +175,7 @@ export default function Sparkline({
   // floating trigger line.
   const lastX = (points.length - 1) * xStep;
 
-  // Trailing rolling average (time-weighted, ~1 min; see rollingAverage).
+  // Centred rolling average (time-weighted, ~1 min; see rollingAverage).
   // Same length/order as `points` when every value is finite, so it shares
   // the curve's x positions.
   const roll = rollingAverage(points.map((p) => [p.ts, p.value] as const));

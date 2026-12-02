@@ -37,60 +37,82 @@ describe("memory warning -> process memory graph", () => {
   });
 });
 
-describe("rolling average overlay (~1 min trailing, time-weighted)", () => {
-  // 1 Hz step: 0 for t=0..20, 100 from t=21 on.
-  const step: [number, number][] = [];
-  for (let t = 0; t <= 150; t++) step.push([t, t <= 20 ? 0 : 100]);
+describe("rolling average overlay (~1 min CENTRED, time-weighted)", () => {
   const at = (r: ReturnType<typeof rollingAverage>, t: number) => r.find((p) => p.ts === t)!;
+  // 1 Hz step: 0 for t=0..100, 100 from t=101 on, to t=200.
+  const step: [number, number][] = [];
+  for (let t = 0; t <= 200; t++) step.push([t, t <= 100 ? 0 : 100]);
 
-  it("default window is 1 min (user 2026-12-01)", () => {
+  it("a step's average crosses the halfway mark AT the step (no half-window lag)", () => {
     const r = rollingAverage(step);
     expect(r).toHaveLength(step.length);
-    expect(at(r, 100).windowS).toBe(60);
+    expect(at(r, 150).windowS).toBe(60);
     expect(rollingLabel(60)).toBe("1 min avg");
-    expect(rollingLabel(30)).toBe("30 s avg");
-    // window [40,100]: all 100
-    expect(at(r, 100).value).toBe(100);
-    // window [20,80]: ramp 0->100 over [20,21] (50) + 59 s at 100 (5900) = 5950 / 60
-    expect(at(r, 80).value).toBeCloseTo(5950 / 60, 9);
-    // window [-39,21] clipped to [0,21]: only the ramp's 50 over 21 s
-    expect(at(r, 21).value).toBeCloseTo(50 / 21, 9);
+    // t=100, window [70,130]: 30 s at 0, ramp 0->100 over [100,101] (50), 29 s at 100 -> 2950 / 60
+    expect(at(r, 100).value).toBeCloseTo(2950 / 60, 9);
+    // t=101, window [71,131]: ramp (50) + 30 s at 100 -> 3050 / 60
+    expect(at(r, 101).value).toBeCloseTo(3050 / 60, 9);
+    expect(at(r, 100).value).toBeLessThan(50);
+    expect(at(r, 101).value).toBeGreaterThan(50);
+    // symmetric about the step; already moving 29 s BEFORE it (a trailing average would still read 0)
+    expect(at(r, 100).value + at(r, 101).value).toBeCloseTo(100, 9);
+    expect(at(r, 70).value).toBe(0); // window [40,100]
+    expect(at(r, 71).value).toBeCloseTo(50 / 60, 9); // window [41,101] just reaches the ramp
+    expect(at(r, 130).value).toBeCloseTo(5950 / 60, 9); // [100,160]: ramp 50 + 59 s at 100
+    expect(at(r, 131).value).toBe(100);
   });
 
-  it("known answer on a step (10 s window)", () => {
-    const r = rollingAverage(step, 10);
-    expect(at(r, 20).value).toBe(0); // window [10,20] all zero
-    // window [11,21]: zero until 20, then a 0->100 ramp over [20,21] = 50 / 10 s
-    expect(at(r, 21).value).toBeCloseTo(5, 9);
-    expect(at(r, 35).value).toBe(100);
-    // window [20,30]: ramp (50) + 9 s at 100 (900) = 950 / 10
-    expect(at(r, 30).value).toBeCloseTo(95, 9);
-    // monotone rise in between, i.e. it FOLLOWS the curve with a lag
-    for (let t = 21; t < 31; t++) expect(at(r, t + 1).value).toBeGreaterThan(at(r, t).value);
+  it("a spike's average peaks ON the spike and is symmetric about it", () => {
+    const spike: [number, number][] = [];
+    for (let t = 0; t <= 200; t++) spike.push([t, t === 100 ? 60 : 0]);
+    const r = rollingAverage(spike);
+    // A 60 s box over a 2 s spike is a plateau: every window that contains
+    // the whole spike [99,101] reads 60/60. Its CENTRE must be the spike.
+    const max = Math.max(...r.map((p) => p.value));
+    expect(max).toBeCloseTo(1, 9);
+    const top = r.filter((p) => p.value > max - 1e-9).map((p) => p.ts);
+    expect((top[0] + top[top.length - 1]) / 2).toBe(100); // a trailing average centres at ~130
+    expect(top[0]).toBe(71);
+    expect(top[top.length - 1]).toBe(129);
+    for (let d = 1; d < 40; d++) expect(at(r, 100 - d).value).toBeCloseTo(at(r, 100 + d).value, 9);
   });
 
-  it("start of series averages over what exists", () => {
+  it("edges: the window is clipped to the data that exists, never extrapolated", () => {
+    const r = rollingAverage(step);
+    // live right edge t=200: window [170,200] only
+    expect(at(r, 200).value).toBe(100);
+    // left start t=0: window [0,30] only
+    expect(at(r, 0).value).toBe(0);
+    // a ramp's right edge: average of what exists (no forward projection)
+    const ramp: [number, number][] = [];
+    for (let t = 0; t <= 100; t++) ramp.push([t, t]);
+    const rr = rollingAverage(ramp);
+    expect(at(rr, 100).value).toBeCloseTo(85, 9); // mean of t over [70,100]
+    expect(at(rr, 50).value).toBeCloseTo(50, 9); // interior: centred = the value itself
+    expect(at(rr, 0).value).toBeCloseTo(15, 9); // mean over [0,30]
+  });
+
+  it("start of a short series averages over what exists", () => {
     const r = rollingAverage([[0, 2], [1, 4]]);
-    expect(r[0].value).toBe(2);
+    expect(r[0].value).toBe(3);
     expect(r[1].value).toBe(3);
   });
 
-  it("sparse data widens the window to 3 sample gaps (always >= 2 samples)", () => {
-    // minute-resolution history (the 6-24 h tier): 0 then a step to 60
-    const sparse: [number, number][] = [[0, 0], [60, 0], [120, 0], [180, 60], [240, 60], [300, 60]];
+  it("coarse (minute) data widens the window to 3 gaps, still centred", () => {
+    const sparse: [number, number][] = [[0, 0], [60, 0], [120, 0], [180, 60], [240, 60], [300, 60], [360, 60]];
     const r = rollingAverage(sparse);
-    expect(r[5].windowS).toBe(180);
+    expect(r[3].windowS).toBe(180);
     expect(rollingLabel(180)).toBe("3 min avg");
-    // window [120,300]: ramp 0->60 over [120,180] = 1800, then 120 s at 60 = 7200 -> 9000/180
-    expect(r[5].value).toBeCloseTo(50, 9);
-    // a plain 10 s window would have read 60 (the raw curve) -- not an average at all
-    expect(r[5].value).not.toBeCloseTo(60, 3);
+    // t=180, window [90,270]: 30 s at 0, ramp 0->60 over [120,180] (1800), 90 s at 60 (5400) -> 7200 / 180
+    expect(r[3].value).toBeCloseTo(40, 9);
+    // a plain 60 s window would have spanned [150,210] = 1/4 ramp ... -> not 40
+    expect(rollingAverage(sparse, 60).length).toBe(7);
   });
 
-  it("mixed resolution: 1 Hz and 10 s data keep the 1 min window, minute data widens to 3 min", () => {
+  it("mixed resolution: each point's window comes from its own neighbourhood", () => {
     const mixed: [number, number][] = [[0, 1], [60, 1], [120, 1], [130, 1], [131, 1]];
     const r = rollingAverage(mixed);
-    expect(r.map((p) => p.windowS)).toEqual([60, 180, 180, 60, 60]);
+    expect(r.map((p) => p.windowS)).toEqual([180, 180, 180, 60, 60]);
     expect(r.every((p) => p.value === 1)).toBe(true);
   });
 

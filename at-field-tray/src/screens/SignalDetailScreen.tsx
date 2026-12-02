@@ -251,7 +251,7 @@ export function DetailChart({
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
-  // Trailing rolling average (time-weighted ~1 min, wider where the history
+  // Centred rolling average (time-weighted ~1 min, wider where the history
   // is thinned to 60 s samples; see rollingAverage).
   const roll = useMemo(() => rollingAverage(samples), [samples]);
   const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ");

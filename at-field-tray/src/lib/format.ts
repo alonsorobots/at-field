@@ -696,26 +696,30 @@ export const ROLLING_WINDOW_S = 60;
 
 export interface RollingPoint {
   ts: number;
-  /** Time-weighted mean of the series over [ts - windowS, ts]. */
+  /** Time-weighted mean of the series over [ts - windowS/2, ts + windowS/2]
+      (clipped to the data that exists). */
   value: number;
   /** The window actually used at this point (see rollingAverage). */
   windowS: number;
 }
 
 /**
- * Trailing rolling average (~1 min), time-weighted: at each sample t_i, the trapezoid
- * integral of the (linearly interpolated) series over [t_i - W_i, t_i],
- * divided by the time covered.
+ * CENTRED rolling average (~1 min), time-weighted (user 2026-12-01: centred,
+ * not trailing, so the average lines up with the shape instead of lagging it
+ * by half a window): at each sample t_i, the trapezoid integral of the
+ * (linearly interpolated) series over [t_i - W_i/2, t_i + W_i/2], divided by
+ * the time covered.
  *
- * COARSE DATA: W_i = max(baseS, 3 x (t_i - t_{i-1})). Where samples are 1 s
- * or 10 s apart that is the plain 1 min window; where the history API has
- * thinned old data to one per 60 s, the window widens to 3 sample gaps
- * (3 min) so it always spans at least 3 samples instead of collapsing onto
- * the raw curve. Each point carries its own window so the tooltip can say
- * which one it is ("1 min avg", "3 min avg").
+ * COARSE DATA: W_i = max(baseS, 3 x the larger gap next to t_i). Where samples
+ * are 1 s or 10 s apart that is the plain 1 min window; where the history API
+ * has thinned old data to one per 60 s, the window widens to 3 sample gaps
+ * (3 min) so it always spans samples on both sides instead of collapsing onto
+ * the raw curve. Each point carries its own window.
  *
- * At the start of the series, where less than W_i of data exists, the mean
- * is over what exists. Non-finite samples are skipped. Timestamps must be
+ * EDGES: the window is CLIPPED to the data that exists -- at the live right
+ * edge it covers only the last W_i/2 (and at the left start only the first
+ * W_i/2). Nothing is extrapolated; the edge points simply average less.
+ * Non-finite samples are skipped. Timestamps must be
  * ascending (equal timestamps contribute nothing to the integral).
  */
 export function rollingAverage(
@@ -747,13 +751,17 @@ export function rollingAverage(
     return cum[lo] + ((v0 + va) / 2) * (a - t0);
   };
   const out: RollingPoint[] = [];
+  const tFirst = pts[0][0];
+  const tLast = pts[n - 1][0];
   for (let i = 0; i < n; i++) {
     const [t, v] = pts[i];
-    const gap = i > 0 ? pts[i][0] - pts[i - 1][0] : 0;
-    const w = Math.max(baseS, 3 * gap);
-    const a = Math.max(pts[0][0], t - w);
-    const span = t - a;
-    out.push({ ts: t, value: span > 0 ? (cum[i] - integralTo(a)) / span : v, windowS: w });
+    const gapBefore = i > 0 ? t - pts[i - 1][0] : 0;
+    const gapAfter = i < n - 1 ? pts[i + 1][0] - t : 0;
+    const w = Math.max(baseS, 3 * Math.max(gapBefore, gapAfter));
+    const a = Math.max(tFirst, t - w / 2);
+    const b = Math.min(tLast, t + w / 2);
+    const span = b - a;
+    out.push({ ts: t, value: span > 0 ? (integralTo(b) - integralTo(a)) / span : v, windowS: w });
   }
   return out;
 }

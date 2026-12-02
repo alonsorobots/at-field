@@ -39,7 +39,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Added
 
 - **Rolling average on every tray graph** (tiles, detail chart, process memory; user 2026-12-01): a
-  trailing ~1 min time-weighted average that follows the curve, always drawn ON TOP. Tiles and the memory
+  CENTRED ~1 min time-weighted average (each point averages +-30 s around it, so it lines up with the
+  shape; at the live right edge and the left start the window is clipped to the data that exists, never
+  extrapolated) that follows the curve, always drawn ON TOP. Tiles and the memory
   graph: the series' colour blended 30 % toward teal (#2dd4bf), 50 % opacity, a soft glow, 0.65x the data
   line. Single-graph view: the roles are swapped -- the AVERAGE is the prominent line (series colour, full
   opacity, phosphor bloom, 0.8) and the RAW data is the faint one (blended 75 % toward teal so it reads as
