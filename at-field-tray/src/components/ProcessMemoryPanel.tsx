@@ -155,7 +155,7 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
           </span>
         )}
         <span className="text-[var(--color-text-tertiary)]">
-          faint lines = rolling average ({rollingLabel(rollingAverage(rss)[rss.length - 1]?.windowS ?? 10)}: readings are a minute apart, so the window is 3 readings)
+          faint lines = rolling average ({rollingLabel(rollingAverage(rss)[rss.length - 1]?.windowS ?? 30)}: readings are a minute apart, so the window is 3 readings)
         </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" data-testid="process-memory-chart">

@@ -691,8 +691,8 @@ export function tierDescription(tier: ProfileTier): string {
 // Rolling-average overlay (every time-series graph, user 2026-12-01)
 // ─────────────────────────────────────────────────────────────────────
 
-/** Target window of the rolling average ("maybe 10 sec avg"). */
-export const ROLLING_WINDOW_S = 10;
+/** Target window of the rolling average (user 2026-12-01: 10 s, then 30 s). */
+export const ROLLING_WINDOW_S = 30;
 
 export interface RollingPoint {
   ts: number;
@@ -703,16 +703,16 @@ export interface RollingPoint {
 }
 
 /**
- * Trailing rolling average, time-weighted: at each sample t_i, the trapezoid
+ * Trailing rolling average (~30 s), time-weighted: at each sample t_i, the trapezoid
  * integral of the (linearly interpolated) series over [t_i - W_i, t_i],
  * divided by the time covered.
  *
  * COARSE DATA: W_i = max(baseS, 3 x (t_i - t_{i-1})). Where samples are 1 s
- * apart that is the plain 10 s window; where the history API has thinned
- * old data to one per 10 s or 60 s, the window widens to 3 sample gaps
- * (30 s, 3 min) so it always spans at least 3 samples instead of collapsing
- * onto the raw curve. Each point carries its own window so the tooltip can
- * say which one it is ("10 s avg", "3 min avg").
+ * or 10 s apart that is the plain 30 s window; where the history API has
+ * thinned old data to one per 60 s, the window widens to 3 sample gaps
+ * (3 min) so it always spans at least 3 samples instead of collapsing onto
+ * the raw curve. Each point carries its own window so the tooltip can say
+ * which one it is ("30 s avg", "3 min avg").
  *
  * At the start of the series, where less than W_i of data exists, the mean
  * is over what exists. Non-finite samples are skipped. Timestamps must be

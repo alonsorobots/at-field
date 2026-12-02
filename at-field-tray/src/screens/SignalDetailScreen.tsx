@@ -191,6 +191,10 @@ export default function SignalDetailScreen({ signal, rules, onBack, refreshGen }
 // Chart: SVG, hand-rolled, with hover crosshair + axis labels
 // ─────────────────────────────────────────────────────────────────────
 
+/** Data-line width of the single-graph view (user 2026-12-01: thinner; was
+    1.25). The rolling average is MEAN_LINE_WIDTH_RATIO of it. */
+const DETAIL_STROKE = 0.8;
+
 function DetailChart({
   data,
   threshold,
@@ -245,8 +249,8 @@ function DetailChart({
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
-  // Trailing rolling average (time-weighted ~10 s, wider where the history
-  // is thinned to 10 s / 60 s samples; see rollingAverage).
+  // Trailing rolling average (time-weighted ~30 s, wider where the history
+  // is thinned to 60 s samples; see rollingAverage).
   const roll = useMemo(() => rollingAverage(samples), [samples]);
   const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ");
   const rollAt = (ts: number) => roll.find((r) => r.ts === ts);
@@ -421,7 +425,7 @@ function DetailChart({
             points={rollPoints}
             fill="none"
             stroke={stroke}
-            strokeWidth={1.25 * MEAN_LINE_WIDTH_RATIO}
+            strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
             strokeOpacity={MEAN_LINE_OPACITY}
             strokeLinejoin="round"
           />
@@ -432,7 +436,7 @@ function DetailChart({
           points={polyPoints}
           fill="none"
           stroke={stroke}
-          strokeWidth={1.25}
+          strokeWidth={DETAIL_STROKE}
           strokeLinejoin="round"
           strokeLinecap="round"
           filter={`url(#${bloomId})`}

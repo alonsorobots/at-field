@@ -37,26 +37,35 @@ describe("memory warning -> process memory graph", () => {
   });
 });
 
-describe("rolling average overlay (~10 s trailing, time-weighted)", () => {
+describe("rolling average overlay (~30 s trailing, time-weighted)", () => {
   // 1 Hz step: 0 for t=0..20, 100 from t=21 on.
   const step: [number, number][] = [];
-  for (let t = 0; t <= 40; t++) step.push([t, t <= 20 ? 0 : 100]);
+  for (let t = 0; t <= 80; t++) step.push([t, t <= 20 ? 0 : 100]);
   const at = (r: ReturnType<typeof rollingAverage>, t: number) => r.find((p) => p.ts === t)!;
 
-  it("known answer on a step", () => {
+  it("default window is 30 s (user 2026-12-01)", () => {
     const r = rollingAverage(step);
     expect(r).toHaveLength(step.length);
+    expect(at(r, 60).windowS).toBe(30);
+    expect(rollingLabel(30)).toBe("30 s avg");
+    // window [30,60]: all 100
+    expect(at(r, 60).value).toBe(100);
+    // window [20,50]: ramp 0->100 over [20,21] (50) + 29 s at 100 (2900) = 2950 / 30
+    expect(at(r, 50).value).toBeCloseTo(2950 / 30, 9);
+    // window [-9,21] clipped to [0,21]: only the ramp's 50 over 21 s
+    expect(at(r, 21).value).toBeCloseTo(50 / 21, 9);
+  });
+
+  it("known answer on a step (10 s window)", () => {
+    const r = rollingAverage(step, 10);
     expect(at(r, 20).value).toBe(0); // window [10,20] all zero
     // window [11,21]: zero until 20, then a 0->100 ramp over [20,21] = 50 / 10 s
     expect(at(r, 21).value).toBeCloseTo(5, 9);
-    // window [25,35]: well past the step
     expect(at(r, 35).value).toBe(100);
     // window [20,30]: ramp (50) + 9 s at 100 (900) = 950 / 10
     expect(at(r, 30).value).toBeCloseTo(95, 9);
     // monotone rise in between, i.e. it FOLLOWS the curve with a lag
     for (let t = 21; t < 31; t++) expect(at(r, t + 1).value).toBeGreaterThan(at(r, t).value);
-    expect(at(r, 30).windowS).toBe(10);
-    expect(rollingLabel(10)).toBe("10 s avg");
   });
 
   it("start of series averages over what exists", () => {
@@ -77,10 +86,10 @@ describe("rolling average overlay (~10 s trailing, time-weighted)", () => {
     expect(r[5].value).not.toBeCloseTo(60, 3);
   });
 
-  it("mixed resolution: 1 Hz recent data keeps the 10 s window", () => {
-    const mixed: [number, number][] = [[0, 1], [60, 1], [120, 1], [121, 1], [122, 1]];
+  it("mixed resolution: 1 Hz and 10 s data keep the 30 s window, minute data widens", () => {
+    const mixed: [number, number][] = [[0, 1], [60, 1], [120, 1], [130, 1], [131, 1]];
     const r = rollingAverage(mixed);
-    expect(r.map((p) => p.windowS)).toEqual([10, 180, 180, 10, 10]);
+    expect(r.map((p) => p.windowS)).toEqual([30, 180, 180, 30, 30]);
     expect(r.every((p) => p.value === 1)).toBe(true);
   });
 
