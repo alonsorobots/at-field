@@ -9,7 +9,7 @@ import {
   MEAN_LINE_OPACITY,
   MEAN_LINE_WIDTH_RATIO,
   rollingAverage,
-  rollingLabel,
+  DETAIL_RAW_TEAL_MIX,
   formatValue as fmtUnit,
   rampForValue,
   rampGradientStops,
@@ -207,7 +207,7 @@ export function DetailChart({
 }) {
   const uid = useId().replace(/:/g, "");
   const gradientId = `detail-chart-grad-${uid}`;
-  const avgGradientId = `detail-chart-avg-grad-${uid}`;
+  const rawGradientId = `detail-chart-raw-grad-${uid}`;
   const bloomId = `detail-chart-bloom-${uid}`;
   const width = 1000;
   const height = 360;
@@ -332,11 +332,11 @@ export function DetailChart({
               <stop key={i} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity} />
             ))}
           </linearGradient>
-          {/* The rolling average's gradient: the same stops nudged toward teal. */}
-          <linearGradient id={avgGradientId} gradientUnits="userSpaceOnUse"
+          {/* Teal-nudged copy of the gradient: the faint RAW line in this view. */}
+          <linearGradient id={rawGradientId} gradientUnits="userSpaceOnUse"
             x1={0} y1={0} x2={0} y2={height}>
             {stops.map((s, i) => (
-              <stop key={i} offset={s.offset} stopColor={tealShift(s.color)} stopOpacity={s.opacity} />
+              <stop key={i} offset={s.offset} stopColor={tealShift(s.color, DETAIL_RAW_TEAL_MIX)} stopOpacity={s.opacity} />
             ))}
           </linearGradient>
           {/* CRT phosphor bloom (Magi terminal aesthetic). Slightly
@@ -426,28 +426,35 @@ export function DetailChart({
           </>
         )}
 
-        {/* Data line */}
+        {/* SINGLE-GRAPH VIEW: the AVERAGE is the prominent line (user
+            2026-12-01). The raw data is the faint one -- the series'
+            gradient nudged toward teal, 50 % opacity, no glow, thinner --
+            and the average is drawn on top of it in the series' normal
+            gradient at full opacity with the phosphor bloom. The raw line is
+            blended DETAIL_RAW_TEAL_MIX toward teal so it reads as teal, not
+            as a dim copy of the series colour. Widths are
+            swapped with the roles (average DETAIL_STROKE, raw 0.65x of it)
+            so the prominent line is also the heavier one. */}
         <polyline
+          data-testid="raw-line"
           points={polyPoints}
           fill="none"
-          stroke={stroke}
-          strokeWidth={DETAIL_STROKE}
+          style={{ stroke: `url(#${rawGradientId})` }}
+          strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
+          strokeOpacity={MEAN_LINE_OPACITY}
           strokeLinejoin="round"
           strokeLinecap="round"
-          filter={`url(#${bloomId})`}
         />
-
-        {/* Rolling average, drawn LAST (on top of the data line): the
-            series' gradient nudged toward teal, 25 % opacity, thinner. */}
         {roll.length > 1 && (
           <polyline
             data-testid="rolling-avg"
             points={rollPoints}
             fill="none"
-            style={{ stroke: `url(#${avgGradientId})` }}
-            strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
-            strokeOpacity={MEAN_LINE_OPACITY}
+            stroke={stroke}
+            strokeWidth={DETAIL_STROKE}
             strokeLinejoin="round"
+            strokeLinecap="round"
+            filter={`url(#${bloomId})`}
           />
         )}
 
@@ -478,7 +485,6 @@ export function DetailChart({
         <DetailHoverTooltip
           ts={hoverSample[0]}
           value={hoverSample[1]}
-          threshold={threshold}
           fmt={fmt}
           avg={rollAt(hoverSample[0])}
           xFrac={
@@ -497,10 +503,11 @@ export function DetailChart({
   );
 }
 
+/** Hover: the raw value and the rolling average there (user 2026-12-01),
+    plus the time of day in small print (the 6 h / 24 h views need it). */
 function DetailHoverTooltip({
   ts,
   value,
-  threshold,
   fmt,
   xFrac,
   xFracRight,
@@ -508,22 +515,15 @@ function DetailHoverTooltip({
 }: {
   ts: number;
   value: number;
-  threshold: number | null;
   fmt: (v: number) => string;
-  avg?: { value: number; windowS: number };
   xFrac: number | null;
   xFracRight: number | null;
+  avg?: { value: number; windowS: number };
 }) {
-  const overThreshold = threshold != null && value > threshold;
-  const ageS = Math.max(0, Date.now() / 1000 - ts);
-  const ageLabel = ageS < 60
-    ? `${ageS.toFixed(0)}s ago`
-    : ageS < 3600
-    ? `${(ageS / 60).toFixed(1)}m ago`
-    : `${(ageS / 3600).toFixed(1)}h ago`;
   return (
     <div
-      className="absolute pointer-events-none text-xs px-3 py-1.5 rounded
+      data-testid="hover-tooltip"
+      className="absolute pointer-events-none text-xs px-3 py-1.5 rounded tabular-nums
                  border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)]
                  shadow z-10"
       style={{
@@ -534,20 +534,11 @@ function DetailHoverTooltip({
         top: 16,
       }}
     >
-      <div className="font-semibold tabular-nums" style={{ color: overThreshold ? "var(--color-danger)" : "inherit" }}>
-        {fmt(value)}
-        {overThreshold && " ⚠"}
-      </div>
+      <div>real <span className="font-semibold">{fmt(value)}</span></div>
       {avg && (
-        <div className="text-[10px] text-[var(--color-text-secondary)] tabular-nums">
-          {rollingLabel(avg.windowS)} {fmt(avg.value)}
-        </div>
+        <div className="text-[var(--color-text-secondary)]">avg <span className="font-semibold">{fmt(avg.value)}</span></div>
       )}
-      <div className="text-[10px] text-[var(--color-text-tertiary)]">{formatTimeOfDay(ts)}</div>
-      <div className="text-[10px] text-[var(--color-text-tertiary)]">{ageLabel}</div>
-      {threshold != null && (
-        <div className="text-[10px] text-[var(--color-text-tertiary)]">trigger {fmt(threshold)}</div>
-      )}
+      <div className="text-[9px] text-[var(--color-text-tertiary)]">{formatTimeOfDay(ts)}</div>
     </div>
   );
 }

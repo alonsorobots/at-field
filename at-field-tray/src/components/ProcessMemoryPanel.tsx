@@ -8,6 +8,7 @@ import {
   rollingAverage,
   rollingLabel,
   tealShift,
+  AVG_GLOW_STD,
 } from "../lib/format";
 
 /**
@@ -160,6 +161,15 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
         </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" data-testid="process-memory-chart">
+        <defs>
+          <filter id="pm-avg-glow" x="-10%" y="-10%" width="120%" height="120%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation={AVG_GLOW_STD} result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
         {yTicks.map((v, i) => (
           <g key={i}>
             <line x1={padL} x2={width - padR} y1={yFor(v)} y2={yFor(v)} stroke="var(--color-border)" strokeWidth={0.5} />
@@ -212,6 +222,7 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
               strokeWidth={strokeW * MEAN_LINE_WIDTH_RATIO}
               strokeOpacity={MEAN_LINE_OPACITY}
               strokeLinejoin="round"
+              filter="url(#pm-avg-glow)"
             />
           ) : null;
         })}

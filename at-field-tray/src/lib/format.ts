@@ -766,14 +766,17 @@ export function rollingLabel(windowS: number): string {
 }
 
 /** Rolling-average overlay styling shared by every chart: the series' own
-    colour at 25 % opacity, ~0.65x the series stroke width. */
-export const MEAN_LINE_OPACITY = 0.25;
+    colour at 50 % opacity (user 2026-12-01, was 25 %), ~0.65x the series stroke width, with a soft glow (AVG_GLOW_STD). */
+export const MEAN_LINE_OPACITY = 0.5;
 export const MEAN_LINE_WIDTH_RATIO = 0.65;
 
 /** The rolling average is the series' own colour nudged toward teal
     (user 2026-12-01): recognisably that series, but reads as "the average". */
 export const AVG_TEAL = "#2dd4bf";
 export const AVG_TEAL_MIX = 0.3;
+/** Single-graph view: the RAW line is the faint teal one (user 2026-12-01:
+    "REAL = teal"), blended far enough that it reads as teal, not dim green. */
+export const DETAIL_RAW_TEAL_MIX = 0.75;
 
 /**
  * Blend `color` AVG_TEAL_MIX of the way toward AVG_TEAL. rgb()/rgba() and
@@ -796,3 +799,8 @@ export function tealShift(color: string, mix: number = AVG_TEAL_MIX): string {
   const out = rgb.map((c, i) => Math.round(c + (teal[i] - c) * mix));
   return `rgb(${out[0]}, ${out[1]}, ${out[2]})`;
 }
+
+/** Glow on the rolling-average line: a small Gaussian halo of the line's own
+    (teal-tinted) colour merged under it -- the same recipe as the data line's
+    phosphor bloom, applied to that one line only. In viewBox units. */
+export const AVG_GLOW_STD = 1.4;

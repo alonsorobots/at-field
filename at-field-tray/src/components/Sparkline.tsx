@@ -5,8 +5,8 @@ import {
   rampForValue,
   rampGradientStops,
   rollingAverage,
-  rollingLabel,
   tealShift,
+  AVG_GLOW_STD,
 } from "../lib/format";
 
 interface Point {
@@ -82,6 +82,7 @@ export default function Sparkline({
   const gradientId = `sparkline-grad-${uid}`;
   const avgGradientId = `sparkline-avg-grad-${uid}`;
   const bloomId = `sparkline-bloom-${uid}`;
+  const avgGlowId = `sparkline-avg-glow-${uid}`;
   const breachClipId = `sparkline-breach-${uid}`;
 
   // Normalize input to Point[] internally.
@@ -268,6 +269,14 @@ export default function Sparkline({
           <clipPath id={breachClipId}>
             <rect x={0} y={0} width={width} height={Math.max(0, thresholdY ?? 0)} />
           </clipPath>
+          {/* Soft glow for the rolling average only (its own colour). */}
+          <filter id={avgGlowId} x="-15%" y="-15%" width="130%" height="130%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation={AVG_GLOW_STD} result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
           <filter id={bloomId} x="-15%" y="-15%" width="130%" height="130%">
             <feGaussianBlur in="SourceGraphic" stdDeviation="1.6" result="blur" />
             <feMerge>
@@ -352,6 +361,7 @@ export default function Sparkline({
             vectorEffect="non-scaling-stroke"
             strokeOpacity={MEAN_LINE_OPACITY}
             strokeLinejoin="round"
+            filter={`url(#${avgGlowId})`}
           />
         )}
         {hoverX != null && (
@@ -379,44 +389,38 @@ export default function Sparkline({
       {hover != null && (
         <SparklineTooltip
           x={hoverX! / width}
-          value={hover.value}
-          ts={hover.ts}
-          threshold={threshold}
+          real={hover.value}
+          avg={roll.length === points.length ? roll[hoverIdx!].value : undefined}
           formatValue={formatValue}
-          avg={roll.length === points.length ? roll[hoverIdx!] : undefined}
         />
       )}
     </div>
   );
 }
 
+/** Hover: just the two numbers (user 2026-12-01) -- the raw value at that
+    point and the rolling average there. */
 function SparklineTooltip({
   x,
-  value,
-  ts,
-  threshold,
-  formatValue,
+  real,
   avg,
+  formatValue,
 }: {
   x: number; // 0..1 fraction across the sparkline
-  value: number;
-  ts: number;
-  threshold: number | null;
+  real: number;
+  avg?: number;
   formatValue?: (v: number) => string;
-  avg?: { value: number; windowS: number };
 }) {
   // Anchor toward whichever side of the sparkline the cursor's NOT on so
   // the tooltip never extends off-screen.
   const onLeftHalf = x < 0.5;
   const fmt = formatValue ?? ((v) => v.toFixed(2));
-  const ageS = ts > 1e9 ? Math.max(0, Date.now() / 1000 - ts) : null;
-  const overThreshold = threshold != null && value > threshold;
-
   return (
     <div
+      data-testid="hover-tooltip"
       className="absolute -top-1 pointer-events-none text-[11px] leading-tight px-2 py-1 rounded
                  border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)]
-                 text-[var(--color-text-primary)] whitespace-nowrap shadow"
+                 text-[var(--color-text-primary)] whitespace-nowrap shadow tabular-nums"
       style={{
         left: onLeftHalf ? `${x * 100}%` : undefined,
         right: onLeftHalf ? undefined : `${(1 - x) * 100}%`,
@@ -424,25 +428,9 @@ function SparklineTooltip({
         zIndex: 5,
       }}
     >
-      <div className="font-semibold tabular-nums">{fmt(value)}</div>
-      {avg && (
-        <div className="text-[10px] text-[var(--color-text-secondary)] tabular-nums">
-          {rollingLabel(avg.windowS)} {fmt(avg.value)}
-        </div>
-      )}
-      {threshold != null && (
-        <div
-          className="text-[10px]"
-          style={{ color: overThreshold ? "var(--color-danger)" : "var(--color-text-tertiary)" }}
-        >
-          threshold {fmt(threshold)}
-          {overThreshold && " ⚠ over"}
-        </div>
-      )}
-      {ageS != null && (
-        <div className="text-[10px] text-[var(--color-text-tertiary)]">
-          {ageS < 60 ? `${ageS.toFixed(0)}s ago` : `${(ageS / 60).toFixed(1)}m ago`}
-        </div>
+      <div>real <span className="font-semibold">{fmt(real)}</span></div>
+      {avg != null && (
+        <div className="text-[var(--color-text-secondary)]">avg <span className="font-semibold">{fmt(avg)}</span></div>
       )}
     </div>
   );

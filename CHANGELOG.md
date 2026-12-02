@@ -39,11 +39,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Added
 
 - **Rolling average on every tray graph** (tiles, detail chart, process memory; user 2026-12-01): a
-  trailing ~1 min time-weighted average that follows the curve, drawn ON TOP of the data line, in the
-  series' colour blended 30 % toward teal (#2dd4bf; gradients are shifted stop by stop), 25 % opacity,
-  0.65x the data line. Where the history is coarser (60 s samples in the 24 h view, a reading a minute
-  for process memory) the window widens to 3 sample gaps (3 min) so it always spans >= 2 samples; the
-  hover tooltip names the window used ("1 min avg", "3 min avg").
+  trailing ~1 min time-weighted average that follows the curve, always drawn ON TOP. Tiles and the memory
+  graph: the series' colour blended 30 % toward teal (#2dd4bf), 50 % opacity, a soft glow, 0.65x the data
+  line. Single-graph view: the roles are swapped -- the AVERAGE is the prominent line (series colour, full
+  opacity, phosphor bloom, 0.8) and the RAW data is the faint one (blended 75 % toward teal so it reads as
+  teal, 50 % opacity, no glow, 0.52). Where the history is coarser (60 s samples in the 24 h view, a
+  reading a minute for process memory) the window widens to 3 sample gaps (3 min) so it always spans >= 2
+  samples. Hover shows only "real" and "avg" (the single-graph view adds the time in small print).
 - **Thinner graph lines:** tiles draw an even 1.1 px data line (non-scaling stroke; the stretched viewBox
   made it ~2 px on steep segments), the single-graph view 0.8 (was 1.25).
 - **Right-click an event to copy it** (summary + the full raw event), with a small "Copied" toast.
