@@ -691,8 +691,8 @@ export function tierDescription(tier: ProfileTier): string {
 // Rolling-average overlay (every time-series graph, user 2026-12-01)
 // ─────────────────────────────────────────────────────────────────────
 
-/** Target window of the rolling average (user 2026-12-01: 10 s, then 30 s). */
-export const ROLLING_WINDOW_S = 30;
+/** Target window of the rolling average (user 2026-12-01: 10 s, 30 s, then 1 min). */
+export const ROLLING_WINDOW_S = 60;
 
 export interface RollingPoint {
   ts: number;
@@ -703,16 +703,16 @@ export interface RollingPoint {
 }
 
 /**
- * Trailing rolling average (~30 s), time-weighted: at each sample t_i, the trapezoid
+ * Trailing rolling average (~1 min), time-weighted: at each sample t_i, the trapezoid
  * integral of the (linearly interpolated) series over [t_i - W_i, t_i],
  * divided by the time covered.
  *
  * COARSE DATA: W_i = max(baseS, 3 x (t_i - t_{i-1})). Where samples are 1 s
- * or 10 s apart that is the plain 30 s window; where the history API has
+ * or 10 s apart that is the plain 1 min window; where the history API has
  * thinned old data to one per 60 s, the window widens to 3 sample gaps
  * (3 min) so it always spans at least 3 samples instead of collapsing onto
  * the raw curve. Each point carries its own window so the tooltip can say
- * which one it is ("30 s avg", "3 min avg").
+ * which one it is ("1 min avg", "3 min avg").
  *
  * At the start of the series, where less than W_i of data exists, the mean
  * is over what exists. Non-finite samples are skipped. Timestamps must be
@@ -758,9 +758,9 @@ export function rollingAverage(
   return out;
 }
 
-/** "10 s avg", "30 s avg", "3 min avg" -- the tooltip label for a window. */
+/** "30 s avg", "1 min avg", "3 min avg" -- the tooltip label for a window. */
 export function rollingLabel(windowS: number): string {
-  if (windowS < 90) return `${Math.round(windowS)} s avg`;
+  if (windowS < 60) return `${Math.round(windowS)} s avg`;
   if (windowS < 5400) return `${Math.round(windowS / 60)} min avg`;
   return `${Math.round(windowS / 3600)} h avg`;
 }
@@ -769,3 +769,30 @@ export function rollingLabel(windowS: number): string {
     colour at 25 % opacity, ~0.65x the series stroke width. */
 export const MEAN_LINE_OPACITY = 0.25;
 export const MEAN_LINE_WIDTH_RATIO = 0.65;
+
+/** The rolling average is the series' own colour nudged toward teal
+    (user 2026-12-01): recognisably that series, but reads as "the average". */
+export const AVG_TEAL = "#2dd4bf";
+export const AVG_TEAL_MIX = 0.3;
+
+/**
+ * Blend `color` AVG_TEAL_MIX of the way toward AVG_TEAL. rgb()/rgba() and
+ * #rrggbb / #rgb are blended exactly here (gradient stops are rgb() strings
+ * from rampColor); anything else (a CSS var) becomes a CSS color-mix().
+ */
+export function tealShift(color: string, mix: number = AVG_TEAL_MIX): string {
+  const teal = [0x2d, 0xd4, 0xbf];
+  let rgb: number[] | null = null;
+  const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color.trim());
+  if (m) rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (h) {
+    const x = h[1].length === 3 ? h[1].split("").map((c) => c + c).join("") : h[1];
+    rgb = [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16));
+  }
+  if (rgb == null) {
+    return `color-mix(in srgb, ${color} ${Math.round((1 - mix) * 100)}%, ${AVG_TEAL})`;
+  }
+  const out = rgb.map((c, i) => Math.round(c + (teal[i] - c) * mix));
+  return `rgb(${out[0]}, ${out[1]}, ${out[2]})`;
+}

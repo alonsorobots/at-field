@@ -7,6 +7,7 @@ import {
   formatTimeOfDay,
   rollingAverage,
   rollingLabel,
+  tealShift,
 } from "../lib/format";
 
 /**
@@ -154,8 +155,8 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
             cap {formatBytes(threshold)} {last > threshold ? "· over" : ""}
           </span>
         )}
-        <span className="text-[var(--color-text-tertiary)]">
-          faint lines = rolling average ({rollingLabel(rollingAverage(rss)[rss.length - 1]?.windowS ?? 30)}: readings are a minute apart, so the window is 3 readings)
+        <span className="text-[var(--color-text-tertiary)]" title="Readings are a minute apart, so the rolling window is 3 readings">
+          faint = {rollingLabel(rollingAverage(rss)[rss.length - 1]?.windowS ?? 60)}
         </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" data-testid="process-memory-chart">
@@ -191,28 +192,28 @@ export function ProcessMemoryChart({ proc }: { proc: MemWatchProc }) {
             opacity={0.75}
           />
         )}
+        {/* Data lines first, then every rolling average ON TOP of them. */}
+        {series.map((s) =>
+          s.pts.length > 1 ? (
+            <polyline key={s.label} points={poly(s.pts)} fill="none" stroke={s.color} strokeWidth={strokeW} strokeLinejoin="round" />
+          ) : (
+            <circle key={s.label} cx={xFor(s.pts[0][0])} cy={yFor(s.pts[0][1])} r={3} fill={s.color} />
+          ),
+        )}
         {series.map((s) => {
           const roll = rollingAverage(s.pts);
-          return (
-            <g key={s.label}>
-              {roll.length > 1 && (
-                <polyline
-                  data-testid="rolling-avg"
-                  points={roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={strokeW * MEAN_LINE_WIDTH_RATIO}
-                  strokeOpacity={MEAN_LINE_OPACITY}
-                  strokeLinejoin="round"
-                />
-              )}
-              {s.pts.length > 1 ? (
-                <polyline points={poly(s.pts)} fill="none" stroke={s.color} strokeWidth={strokeW} strokeLinejoin="round" />
-              ) : (
-                <circle cx={xFor(s.pts[0][0])} cy={yFor(s.pts[0][1])} r={3} fill={s.color} />
-              )}
-            </g>
-          );
+          return roll.length > 1 ? (
+            <polyline
+              key={`avg-${s.label}`}
+              data-testid="rolling-avg"
+              points={roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")}
+              fill="none"
+              style={{ stroke: tealShift(s.color) }}
+              strokeWidth={strokeW * MEAN_LINE_WIDTH_RATIO}
+              strokeOpacity={MEAN_LINE_OPACITY}
+              strokeLinejoin="round"
+            />
+          ) : null;
         })}
       </svg>
     </div>

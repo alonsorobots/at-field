@@ -6,6 +6,7 @@ import {
   rampGradientStops,
   rollingAverage,
   rollingLabel,
+  tealShift,
 } from "../lib/format";
 
 interface Point {
@@ -56,6 +57,15 @@ interface Props {
  * simple fallback for accessibility and let the React tooltip layer
  * handle the rich version.
  */
+/**
+ * Tile data-line width in SCREEN pixels (user 2026-12-01: thinner). The
+ * viewBox is stretched non-uniformly into the tile (240x36 -> ~436x32 px,
+ * x 1.8 / y 0.9), so a plain stroke-width came out ~2 px on steep segments
+ * and ~1 px on flat ones; non-scaling-stroke makes it one even width. The
+ * breach overlay is 1.4x and the rolling average MEAN_LINE_WIDTH_RATIO of it.
+ */
+export const TILE_STROKE_PX = 1.1;
+
 export default function Sparkline({
   values,
   width = 240,
@@ -70,6 +80,7 @@ export default function Sparkline({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const uid = useId().replace(/:/g, "");
   const gradientId = `sparkline-grad-${uid}`;
+  const avgGradientId = `sparkline-avg-grad-${uid}`;
   const bloomId = `sparkline-bloom-${uid}`;
   const breachClipId = `sparkline-breach-${uid}`;
 
@@ -163,7 +174,7 @@ export default function Sparkline({
   // floating trigger line.
   const lastX = (points.length - 1) * xStep;
 
-  // Trailing rolling average (time-weighted, ~30 s; see rollingAverage).
+  // Trailing rolling average (time-weighted, ~1 min; see rollingAverage).
   // Same length/order as `points` when every value is finite, so it shares
   // the curve's x positions.
   const roll = rollingAverage(points.map((p) => [p.ts, p.value] as const));
@@ -200,6 +211,8 @@ export default function Sparkline({
   const useGradient = color == null;
   const stops = useGradient ? rampGradientStops(lo, hi, threshold) : [];
   const strokeColor = useGradient ? `url(#${gradientId})` : color!;
+  // The rolling average: the same colour, nudged toward teal (tealShift).
+  const avgStroke = useGradient ? `url(#${avgGradientId})` : tealShift(color!);
   const dotColor = useGradient && hover != null
     ? rampForValue(hover.value, threshold)
     : (color ?? "var(--color-accent)");
@@ -229,6 +242,14 @@ export default function Sparkline({
               x1={0} y1={0} x2={0} y2={height}>
               {stops.map((s, i) => (
                 <stop key={i} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity} />
+              ))}
+            </linearGradient>
+          )}
+          {useGradient && (
+            <linearGradient id={avgGradientId} gradientUnits="userSpaceOnUse"
+              x1={0} y1={0} x2={0} y2={height}>
+              {stops.map((s, i) => (
+                <stop key={i} offset={s.offset} stopColor={tealShift(s.color)} stopOpacity={s.opacity} />
               ))}
             </linearGradient>
           )}
@@ -291,25 +312,12 @@ export default function Sparkline({
             opacity={thresholdParked ? 0.3 : 0.6}
           />
         )}
-        {/* Rolling average: follows the curve, same colour (the vertical
-            gradient colours it by height like the series), faint and a
-            little thinner than the curve. */}
-        {rollPoints != null && (
-          <polyline
-            data-testid="rolling-avg"
-            points={rollPoints}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={1.1 * MEAN_LINE_WIDTH_RATIO}
-            strokeOpacity={MEAN_LINE_OPACITY}
-            strokeLinejoin="round"
-          />
-        )}
         <polyline
           points={polyPoints}
           fill="none"
           stroke={strokeColor}
-          strokeWidth={1.1}
+          strokeWidth={TILE_STROKE_PX}
+          vectorEffect="non-scaling-stroke"
           strokeLinejoin="round"
           strokeLinecap="round"
           filter={`url(#${bloomId})`}
@@ -323,10 +331,27 @@ export default function Sparkline({
             points={polyPoints}
             fill="none"
             stroke={thresholdColor}
-            strokeWidth={1.6}
+            strokeWidth={TILE_STROKE_PX * 1.4}
+            vectorEffect="non-scaling-stroke"
             strokeLinejoin="round"
             strokeLinecap="round"
             clipPath={`url(#${breachClipId})`}
+          />
+        )}
+        {/* Rolling average, drawn LAST (on top of the curve and the breach
+            overlay): follows the curve in the series' colour nudged toward
+            teal (its own gradient, so it still colours by height), faint
+            and a little thinner than the curve. */}
+        {rollPoints != null && (
+          <polyline
+            data-testid="rolling-avg"
+            points={rollPoints}
+            fill="none"
+            style={{ stroke: avgStroke }}
+            strokeWidth={TILE_STROKE_PX * MEAN_LINE_WIDTH_RATIO}
+            vectorEffect="non-scaling-stroke"
+            strokeOpacity={MEAN_LINE_OPACITY}
+            strokeLinejoin="round"
           />
         )}
         {hoverX != null && (

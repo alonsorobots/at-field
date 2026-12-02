@@ -37,22 +37,23 @@ describe("memory warning -> process memory graph", () => {
   });
 });
 
-describe("rolling average overlay (~30 s trailing, time-weighted)", () => {
+describe("rolling average overlay (~1 min trailing, time-weighted)", () => {
   // 1 Hz step: 0 for t=0..20, 100 from t=21 on.
   const step: [number, number][] = [];
-  for (let t = 0; t <= 80; t++) step.push([t, t <= 20 ? 0 : 100]);
+  for (let t = 0; t <= 150; t++) step.push([t, t <= 20 ? 0 : 100]);
   const at = (r: ReturnType<typeof rollingAverage>, t: number) => r.find((p) => p.ts === t)!;
 
-  it("default window is 30 s (user 2026-12-01)", () => {
+  it("default window is 1 min (user 2026-12-01)", () => {
     const r = rollingAverage(step);
     expect(r).toHaveLength(step.length);
-    expect(at(r, 60).windowS).toBe(30);
+    expect(at(r, 100).windowS).toBe(60);
+    expect(rollingLabel(60)).toBe("1 min avg");
     expect(rollingLabel(30)).toBe("30 s avg");
-    // window [30,60]: all 100
-    expect(at(r, 60).value).toBe(100);
-    // window [20,50]: ramp 0->100 over [20,21] (50) + 29 s at 100 (2900) = 2950 / 30
-    expect(at(r, 50).value).toBeCloseTo(2950 / 30, 9);
-    // window [-9,21] clipped to [0,21]: only the ramp's 50 over 21 s
+    // window [40,100]: all 100
+    expect(at(r, 100).value).toBe(100);
+    // window [20,80]: ramp 0->100 over [20,21] (50) + 59 s at 100 (5900) = 5950 / 60
+    expect(at(r, 80).value).toBeCloseTo(5950 / 60, 9);
+    // window [-39,21] clipped to [0,21]: only the ramp's 50 over 21 s
     expect(at(r, 21).value).toBeCloseTo(50 / 21, 9);
   });
 
@@ -86,10 +87,10 @@ describe("rolling average overlay (~30 s trailing, time-weighted)", () => {
     expect(r[5].value).not.toBeCloseTo(60, 3);
   });
 
-  it("mixed resolution: 1 Hz and 10 s data keep the 30 s window, minute data widens", () => {
+  it("mixed resolution: 1 Hz and 10 s data keep the 1 min window, minute data widens to 3 min", () => {
     const mixed: [number, number][] = [[0, 1], [60, 1], [120, 1], [130, 1], [131, 1]];
     const r = rollingAverage(mixed);
-    expect(r.map((p) => p.windowS)).toEqual([30, 180, 180, 30, 30]);
+    expect(r.map((p) => p.windowS)).toEqual([60, 180, 180, 60, 60]);
     expect(r.every((p) => p.value === 1)).toBe(true);
   });
 

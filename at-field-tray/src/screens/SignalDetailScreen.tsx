@@ -14,6 +14,7 @@ import {
   rampForValue,
   rampGradientStops,
   signalDisplayName,
+  tealShift,
 } from "../lib/format";
 
 interface Props {
@@ -195,7 +196,7 @@ export default function SignalDetailScreen({ signal, rules, onBack, refreshGen }
     1.25). The rolling average is MEAN_LINE_WIDTH_RATIO of it. */
 const DETAIL_STROKE = 0.8;
 
-function DetailChart({
+export function DetailChart({
   data,
   threshold,
   fmt,
@@ -206,6 +207,7 @@ function DetailChart({
 }) {
   const uid = useId().replace(/:/g, "");
   const gradientId = `detail-chart-grad-${uid}`;
+  const avgGradientId = `detail-chart-avg-grad-${uid}`;
   const bloomId = `detail-chart-bloom-${uid}`;
   const width = 1000;
   const height = 360;
@@ -249,7 +251,7 @@ function DetailChart({
     .join(" ");
 
   const thresholdY = threshold != null ? yFor(threshold) : null;
-  // Trailing rolling average (time-weighted ~30 s, wider where the history
+  // Trailing rolling average (time-weighted ~1 min, wider where the history
   // is thinned to 60 s samples; see rollingAverage).
   const roll = useMemo(() => rollingAverage(samples), [samples]);
   const rollPoints = roll.map((r) => `${xFor(r.ts).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ");
@@ -328,6 +330,13 @@ function DetailChart({
             x1={0} y1={0} x2={0} y2={height}>
             {stops.map((s, i) => (
               <stop key={i} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity} />
+            ))}
+          </linearGradient>
+          {/* The rolling average's gradient: the same stops nudged toward teal. */}
+          <linearGradient id={avgGradientId} gradientUnits="userSpaceOnUse"
+            x1={0} y1={0} x2={0} y2={height}>
+            {stops.map((s, i) => (
+              <stop key={i} offset={s.offset} stopColor={tealShift(s.color)} stopOpacity={s.opacity} />
             ))}
           </linearGradient>
           {/* CRT phosphor bloom (Magi terminal aesthetic). Slightly
@@ -417,20 +426,6 @@ function DetailChart({
           </>
         )}
 
-        {/* Rolling average: the series' colour (gradient at that height),
-            25 % opacity, thinner than the curve. */}
-        {roll.length > 1 && (
-          <polyline
-            data-testid="rolling-avg"
-            points={rollPoints}
-            fill="none"
-            stroke={stroke}
-            strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
-            strokeOpacity={MEAN_LINE_OPACITY}
-            strokeLinejoin="round"
-          />
-        )}
-
         {/* Data line */}
         <polyline
           points={polyPoints}
@@ -441,6 +436,20 @@ function DetailChart({
           strokeLinecap="round"
           filter={`url(#${bloomId})`}
         />
+
+        {/* Rolling average, drawn LAST (on top of the data line): the
+            series' gradient nudged toward teal, 25 % opacity, thinner. */}
+        {roll.length > 1 && (
+          <polyline
+            data-testid="rolling-avg"
+            points={rollPoints}
+            fill="none"
+            style={{ stroke: `url(#${avgGradientId})` }}
+            strokeWidth={DETAIL_STROKE * MEAN_LINE_WIDTH_RATIO}
+            strokeOpacity={MEAN_LINE_OPACITY}
+            strokeLinejoin="round"
+          />
+        )}
 
         {/* Hover crosshair */}
         {hover != null && hoverSample && (
