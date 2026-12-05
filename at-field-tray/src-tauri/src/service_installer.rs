@@ -28,11 +28,29 @@
 
 #![cfg(windows)]
 
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+
+/// `CREATE_NO_WINDOW` (winbase.h). The tray is a GUI-subsystem process with
+/// NO console, so every console-subsystem child it starts (sc.exe,
+/// powershell.exe, ...) would otherwise get a brand-new console -- on
+/// Windows 11 a Windows Terminal window flashing on the user's desktop.
+/// Measured 2026-12-04 15:01 on Chronos: `sc.exe query ATFieldWatchdog`
+/// from the setup screen's status probe did exactly that.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The ONLY way this crate starts a process: a `Command` that can never
+/// open a console window. `tests/test_no_console_windows.py` fails the
+/// suite on any `Command::new` outside this function.
+fn hidden_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
 
 /// Windows Service registration name used by scripts/install_service.ps1.
 /// Must match the script's default; see PARAMETER ServiceName there.
@@ -179,7 +197,7 @@ pub async fn uninstall_service(app: AppHandle) -> Result<(), String> {
 /// (installed, running). On any error we report (false, false) which is
 /// safe -- the UI will then offer to install.
 fn query_sc(name: &str) -> (bool, bool) {
-    let output = match Command::new("sc.exe").args(["query", name]).output() {
+    let output = match hidden_command("sc.exe").args(["query", name]).output() {
         Ok(o) => o,
         Err(_) => return (false, false),
     };
@@ -216,12 +234,12 @@ fn elevated_powershell(args: &[&str]) -> Result<(), String> {
     // -PassThru | Wait-Process gives us the exit code of the elevated
     // child, which Start-Process otherwise swallows.
     let script = format!(
-        "$p = Start-Process powershell.exe -Verb RunAs -ArgumentList @({}) -PassThru -Wait; \
+        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList @({}) -PassThru -Wait; \
          exit $p.ExitCode",
         inner_args
     );
 
-    let output = Command::new("powershell.exe")
+    let output = hidden_command("powershell.exe")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
         .output()
         .map_err(|e| format!("Failed to spawn powershell.exe: {e}"))?;

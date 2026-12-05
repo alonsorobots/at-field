@@ -7,6 +7,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed (tray 0.4.12, service unchanged at 0.4.38)
+
+- **The tray no longer flashes a console window.** A window watcher on Chronos caught it 2026-12-04
+  15:01:05: `at-field-tray.exe` ran `sc.exe query ATFieldWatchdog` and a Windows Terminal window
+  appeared for ~0.5 s. The tray is a GUI process with no console, so every console program it starts
+  gets a NEW console unless it is created with `CREATE_NO_WINDOW`; both of its spawns (`sc.exe` in the
+  service-status probe, `powershell.exe` in install/uninstall) were bare `std::process::Command`s.
+  Trigger: whenever a single `/health` poll fails, the setup screen mounts and probes the service with
+  `sc.exe` -- so it struck at random, with the tray window closed, even though the service had been up
+  for days. Every spawn now goes through `hidden_command()` (sets `CREATE_NO_WINDOW`); the elevated
+  installer is also started `-WindowStyle Hidden`.
+- **Guard:** `tests/test_no_console_windows.py` fails the suite on any `Command::new` in the tray crate
+  outside `hidden_command()`, on `hidden_command()` losing the flag, on the Tauri shell plugin, and on
+  a Python `subprocess` call in `src/atfield` without `creationflags=` (three console-only CLI/service
+  sites are allow-listed with reasons). Red on the old tray code (both spawns named), green on the fix;
+  also red for a bare spawn added to lib.rs, the flag removed from the helper, and `creationflags`
+  removed from `lhmlib.py`.
+
 ### Fixed (tray 0.4.11, service unchanged at 0.4.38)
 
 - **Warn-only events no longer look like failed kills** (the "reverse watermelon", user 2026-12-02).
