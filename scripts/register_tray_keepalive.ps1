@@ -40,7 +40,7 @@ If procs.Count = 0 Then CreateObject("WScript.Shell").Run """$tray""", 1, False
 
 $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo `"$vbs`""
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $User
-$logon.Delay = 'PT2M'            # let the HKCU Run entry win the race at logon
+$logon.Delay = 'PT6M'            # let the HKCU Run entry win the race at logon (2026-12-08 Chronos: Windows started it 3 min after logon, so 2 min gave two icons)
 $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
             -RepetitionInterval (New-TimeSpan -Minutes 15)
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `
@@ -51,4 +51,4 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $logon, $eve
     -Settings $settings -Principal $principal -Force | Out-Null
 
 $t = Get-ScheduledTask -TaskName $TaskName
-"registered $TaskName for ${User}: every 15 min + 2 min after logon; limit $($t.Settings.ExecutionTimeLimit)"
+"registered $TaskName for ${User}: every 15 min + 6 min after logon; limit $($t.Settings.ExecutionTimeLimit)"
