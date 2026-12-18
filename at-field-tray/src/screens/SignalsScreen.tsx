@@ -29,6 +29,7 @@ import {
   signalDisplayName,
 } from "../lib/format";
 import { getPollIntervalMs } from "../lib/preferences";
+import { persistSet } from "../lib/persist";
 import {
   CATEGORY_TABS,
   loadActiveCategory,
@@ -51,6 +52,30 @@ interface Props {
 }
 
 /**
+ * Grid-wide time range, the same windows as the per-signal detail view and
+ * backed by the same spliced multi-resolution series on the server side.
+ * `pollMs` thins the refetch for wide windows: the 60 s tier only moves once
+ * a minute, and 20 tiles x 24 h is a large payload to repaint every second.
+ */
+const RANGE_OPTIONS: Array<{ id: string; label: string; hours: number; pollMs: number }> = [
+  { id: "1h", label: "1h", hours: 1, pollMs: 1000 },
+  { id: "6h", label: "6h", hours: 6, pollMs: 5000 },
+  { id: "24h", label: "24h", hours: 24, pollMs: 30000 },
+];
+
+const RANGE_KEY = "atfield.signals_range";
+
+function loadRangeIdx(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const idx = RANGE_OPTIONS.findIndex((r) => r.id === window.localStorage.getItem(RANGE_KEY));
+    return idx >= 0 ? idx : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Per-signal sparklines in a draggable 2-column grid. Drag-to-reorder
  * persists per browser via localStorage (`atfield.signal_order`); new
  * signals that show up after the user has saved an order get appended
@@ -62,11 +87,27 @@ interface Props {
  * handles this automatically once we register the KeyboardSensor.
  */
 export default function SignalsScreen({ rules, refreshGen, onSelectSignal }: Props) {
+  const [rangeIdx, setRangeIdxState] = useState<number>(() => loadRangeIdx());
+  const range = RANGE_OPTIONS[rangeIdx];
+  const setRangeIdx = (i: number) => {
+    setRangeIdxState(i);
+    persistSet(RANGE_KEY, RANGE_OPTIONS[i].id);
+  };
+
+  // 1 h keeps the user's configured poll rate; wider windows use their own
+  // slower cadence (faster just redraws identical tier-1/tier-2 samples).
+  const pollMs = range.hours <= 1 ? getPollIntervalMs() : range.pollMs;
   const { data, reachable, refresh } = usePolling<SignalsSnapshot>(
-    () => api.signals(),
-    getPollIntervalMs(),
+    () => api.signals({ hours: range.hours }),
+    pollMs,
   );
   useReactiveRefresh(refreshGen, refresh);
+
+  // Refetch on a range change so the grid doesn't lag a poll cycle behind.
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeIdx]);
 
   const thresholdsBySignal = useMemo(() => {
     const m = new Map<string, number>();
@@ -227,39 +268,72 @@ export default function SignalsScreen({ rules, refreshGen, onSelectSignal }: Pro
 
   return (
     <div className="p-4 overflow-y-auto h-full">
-      <div className="flex items-center gap-1 mb-2" role="tablist" aria-label="Signal category">
-        {tabs.map((t) => {
-          const active = category === t.id;
-          const count = categoryCounts[t.id];
-          const disabled = !active && count === 0;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled={disabled}
-              onClick={() => setCategory(t.id)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors
-                          disabled:opacity-40 disabled:cursor-default ${
-                            active
-                              ? "border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-surface-hover)]"
-                              : "border-[var(--color-border)] text-[var(--color-text-secondary)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]"
-                          }`}
-              title={disabled ? `No ${t.label.toLowerCase()} signals reporting` : `Show ${t.label.toLowerCase()} signals`}
-            >
-              <span>{t.label}</span>
-              <span className="font-mono text-[10px] text-[var(--color-text-tertiary)] tabular-nums">
-                {count}
-              </span>
-            </button>
-          );
-        })}
+      <div className="flex items-center gap-1 mb-2">
+        <div className="flex items-center gap-1 flex-wrap min-w-0" role="tablist" aria-label="Signal category">
+          {tabs.map((t) => {
+            const active = category === t.id;
+            const count = categoryCounts[t.id];
+            const disabled = !active && count === 0;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                disabled={disabled}
+                onClick={() => setCategory(t.id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors
+                            disabled:opacity-40 disabled:cursor-default ${
+                              active
+                                ? "border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-surface-hover)]"
+                                : "border-[var(--color-border)] text-[var(--color-text-secondary)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]"
+                            }`}
+                title={disabled ? `No ${t.label.toLowerCase()} signals reporting` : `Show ${t.label.toLowerCase()} signals`}
+              >
+                <span>{t.label}</span>
+                <span className="font-mono text-[10px] text-[var(--color-text-tertiary)] tabular-nums">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="ml-auto flex gap-1 flex-shrink-0" role="tablist" aria-label="Time range">
+          {RANGE_OPTIONS.map((r, i) => {
+            const active = i === rangeIdx;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setRangeIdx(i)}
+                className="px-2.5 py-1 rounded-md border text-xs transition-colors"
+                style={{
+                  borderColor: active ? "var(--color-accent)" : "var(--color-border)",
+                  color: active ? "var(--color-accent)" : "var(--color-text-secondary)",
+                  background: active ? "var(--color-surface-hover)" : "transparent",
+                }}
+                title={`Show the last ${r.label}`}
+              >
+                {r.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="text-[11px] text-[var(--color-text-tertiary)] tabular-nums">
           {visibleOrder.length} shown
           {hiddenCount > 0 && <span> · {hiddenCount} hidden</span>}
+          {range.hours > 1 && data.hours == null && (
+            <span
+              className="text-[var(--color-warning)]"
+              title="The running AT-Field service predates the range picker and always returns the last hour. Update the service to see longer windows."
+            >
+              {" "}· service too old for {range.label}, showing 1h
+            </span>
+          )}
         </div>
         <button
           type="button"

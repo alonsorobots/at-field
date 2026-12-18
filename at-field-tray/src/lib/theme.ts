@@ -207,7 +207,7 @@ export function getActiveRamp(): readonly RGB[] {
 }
 
 const STORAGE_KEY = "atfield.theme";
-const DEFAULT_THEME: ThemeId = "tokyo-3";
+const DEFAULT_THEME: ThemeId = "eva-01";
 
 const VALID_IDS = new Set<string>(THEMES.map((t) => t.id));
 
@@ -218,10 +218,10 @@ function isThemeId(value: unknown): value is ThemeId {
 /** Read the persisted theme id, falling back to the default if anything
     is unset, corrupted, or no longer recognized.
  *
- * Migrates the default theme's earlier ids ("nerv", then "civvie") to its
- * current id ("tokyo-3") silently and rewrites the storage slot, so users
- * who picked the default theme before a rename don't get reset to default
- * on first launch after upgrade. */
+ * Migrates Tokyo-3's earlier ids ("nerv", then "civvie") to its current
+ * id ("tokyo-3") silently and rewrites the storage slot, so users who
+ * picked it before a rename don't get reset to the default on first
+ * launch after upgrade. */
 export function getTheme(): ThemeId {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);

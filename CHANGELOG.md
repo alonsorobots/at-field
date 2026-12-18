@@ -7,6 +7,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added / changed (service 0.4.39, tray 0.4.13) -- 2026-12-17
+
+- **Signals grid: 1h / 6h / 24h picker**, top right, the same windows as the single-graph view
+  (user 2026-12-17). `GET /signals?hours=N` (0 < N <= 24, clamped) returns the same spliced
+  1 s / 10 s / 60 s series as `/signals/history` and echoes the applied window as `hours`. The tray
+  polls wider windows more slowly (5 s at 6 h, 30 s at 24 h). The choice persists like every other
+  pref. Against a service older than 0.4.39 -- which ignores the parameter and sends 1 h -- the grid
+  says "service too old for 24h, showing 1h" instead of drawing an hour under a 24h label.
+- **Tile x axis is time, not sample index.** Needed by the picker: in a 24 h reply the newest hour is
+  3,600 of 6,480 samples (at 1 Hz), so index spacing gave it 56 % of the tile.
+- **Hover shows date + time** in small print, on the tiles and in the single-graph view (which showed
+  time of day only; a 24 h window straddles midnight).
+- **Default theme is EVA-01** (was Tokyo-3). Only affects a tray where no theme was ever picked.
+- **Removed from the header:** `armed · v0.4.x · N ticks · last 0.5s ago`. It still says
+  OBSERVE-ONLY when a host is in that mode (nothing is killed then; that must not be silent).
+  **Removed from the single-graph header:** the raw signal id and `source:` line.
+- Guards: 4 `/signals?hours=` tests (red when the handler ignores `hours`); tray tests for the picker
+  request, the old-service notice, time-based x on a spliced 24 h series, the tile date line, the
+  EVA-01 default and the observe-only header -- each red with its feature removed.
+
 ### Fixed (tray 0.4.12, service unchanged at 0.4.38)
 
 - **The tray no longer flashes a console window.** A window watcher on Chronos caught it 2026-12-04

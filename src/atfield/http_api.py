@@ -635,13 +635,29 @@ class ServiceState:
                 "last_warning": dict(self._last_warning) if self._last_warning else None,
             }
 
-    def snapshot_signals(self, *, since: float | None) -> dict[str, Any]:
-        """Return latest values + (filtered) tier-0 history per signal.
+    def snapshot_signals(
+        self,
+        *,
+        since: float | None,
+        hours: float | None = None,
+    ) -> dict[str, Any]:
+        """Return latest values + history per signal.
 
-        ``since`` is a unix timestamp; if provided, history is trimmed to
-        samples newer than that. Useful for the dashboard to fetch only the
-        deltas after its initial load. For longer windows / drill-down
-        views, see :meth:`snapshot_signal_history`.
+        Two mutually-exclusive history modes:
+
+        * ``hours`` is a window (0 < hours <= 24). History for each signal is
+          spliced across the same density tiers as
+          :meth:`snapshot_signal_history` (1 Hz for the last hour, 10 s for
+          1-6 h, 60 s for 6-24 h), so the Signals grid and the per-signal
+          detail view agree about the same window. The applied (clamped)
+          window is echoed as ``hours`` in the reply.
+
+        * ``since`` is a unix timestamp. When set (and ``hours`` is not),
+          only tier-0 samples newer than that are returned -- the cheap
+          "deltas since last poll" path.
+
+        With neither set the full tier-0 ring (~1 h at 1 Hz) is returned.
+        ``hours`` wins if both are supplied.
         """
         with self._lock:
             now = time.time()
@@ -661,13 +677,25 @@ class ServiceState:
                 for sig, (ts, value, source, unit) in self._latest_signal.items()
             }
             history: dict[str, list[list[float]]] = {}
-            for sig, hist in self._history.items():
-                buf = hist.tier0.samples
-                if since is None:
-                    history[sig] = [[ts, val] for ts, val in buf]
-                else:
-                    history[sig] = [[ts, val] for ts, val in buf if ts > since]
-            return {"latest": latest, "history": history}
+            out: dict[str, Any] = {"latest": latest, "history": history}
+            if hours is not None:
+                # Clamped like `snapshot_signal_history`, so one bad client
+                # value can't make us read uninitialized tiers.
+                hours_c = max(0.001, min(24.0, float(hours)))
+                for sig, hist in self._history.items():
+                    samples = hist.slice(hours=hours_c, now_unix=now)
+                    history[sig] = [[ts, val] for ts, val in samples]
+                # Echoed so a client can tell "this window was applied" from
+                # "an older service ignored the parameter and sent 1 h".
+                out["hours"] = hours_c
+            else:
+                for sig, hist in self._history.items():
+                    buf = hist.tier0.samples
+                    if since is None:
+                        history[sig] = [[ts, val] for ts, val in buf]
+                    else:
+                        history[sig] = [[ts, val] for ts, val in buf if ts > since]
+            return out
 
     def snapshot_signal_history(self, signal: str, *, hours: float) -> dict[str, Any]:
         """Multi-resolution history for ONE signal, for the drill-down view.
@@ -1403,7 +1431,8 @@ def make_handler(state: ServiceState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(state.snapshot_health())
                 elif path == "/signals":
                     since = _maybe_float(qs.get("since"))
-                    self._send_json(state.snapshot_signals(since=since))
+                    hours = _maybe_float(qs.get("hours"))
+                    self._send_json(state.snapshot_signals(since=since, hours=hours))
                 elif path == "/signals/history":
                     signal = qs.get("signal", [None])[0]
                     if not signal:

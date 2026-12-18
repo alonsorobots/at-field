@@ -144,6 +144,9 @@ export interface SignalsSnapshot {
   latest: Record<string, SignalLatest>;
   /** [unix_ts, value][] per signal, oldest first. */
   history: Record<string, [number, number][]>;
+  /** Window actually applied when `?hours=` was sent. Absent from services
+      that predate the parameter -- they return 1 h regardless. */
+  hours?: number;
 }
 
 export interface SignalHistorySnapshot {
@@ -257,8 +260,13 @@ export interface MemWatchSnapshot {
 
 export const api = {
   health: () => jget<HealthSnapshot>("/health"),
-  signals: (since?: number) =>
-    jget<SignalsSnapshot>(since != null ? `/signals?since=${since}` : "/signals"),
+  signals: (opts?: { since?: number; hours?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.since != null) qs.set("since", String(opts.since));
+    if (opts?.hours != null) qs.set("hours", String(opts.hours));
+    const tail = qs.toString();
+    return jget<SignalsSnapshot>(tail ? `/signals?${tail}` : "/signals");
+  },
   signalHistory: (signal: string, hours: number = 1) =>
     jget<SignalHistorySnapshot>(
       `/signals/history?signal=${encodeURIComponent(signal)}&hours=${hours}`,

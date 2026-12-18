@@ -409,6 +409,78 @@ class TestSignals:
         assert status == 200
         assert len(data["history"]["system.ram_used_percent"]) == 1
 
+    def test_hours_widens_history_beyond_tier0_hour(self, server):
+        """The grid's 6 h / 24 h picker needs /signals to return more than
+        the last hour of tier-0 samples. Fails if the handler silently
+        ignores ``hours`` -- the picker would then light up "24h" over an
+        hour of data.
+        """
+        state, host, port = server
+        now = time.time()
+        # 2 h of 1 Hz samples. Tier 0 holds only the newest hour, so anything
+        # older than `now - 3600` is reachable only through the splice.
+        for i in range(7200):
+            state.record_tick(
+                now_unix=now - (7200 - i),
+                samples={"system.ram_used_percent": _make_sample(float(i))},
+            )
+
+        _, default_data = _get(host, port, "/signals")
+        _, wide_data = _get(host, port, "/signals?hours=6")
+        default_hist = default_data["history"]["system.ram_used_percent"]
+        wide_hist = wide_data["history"]["system.ram_used_percent"]
+
+        assert all(ts >= now - 3600 - 1 for ts, _ in default_hist)
+        oldest_wide = min(ts for ts, _ in wide_hist)
+        oldest_default = min(ts for ts, _ in default_hist)
+        assert oldest_wide < oldest_default - 60, (
+            "hours=6 should surface samples older than the tier-0 ring; "
+            f"oldest wide={oldest_wide}, oldest default={oldest_default}"
+        )
+        assert all(ts >= now - 6 * 3600 - 1 for ts, _ in wide_hist)
+
+    def test_hours_clamped_to_24(self, server):
+        state, host, port = server
+        state.record_tick(
+            now_unix=time.time(), samples={"system.ram_used_percent": _make_sample(1.0)}
+        )
+        status, data = _get(host, port, "/signals?hours=9999")
+        assert status == 200
+        assert len(data["history"]["system.ram_used_percent"]) == 1
+        assert data["hours"] == 24.0
+
+    def test_hours_echoed_only_when_requested(self, server):
+        """The grid warns "service too old" when ``hours`` is missing from
+        the reply. That warning is only honest if a current service always
+        echoes the window it applied, and never claims one it didn't.
+        """
+        state, host, port = server
+        state.record_tick(
+            now_unix=time.time(), samples={"system.ram_used_percent": _make_sample(1.0)}
+        )
+        _, wide = _get(host, port, "/signals?hours=6")
+        assert wide["hours"] == 6.0
+        _, default = _get(host, port, "/signals")
+        assert "hours" not in default
+
+    def test_hours_overrides_since(self, server):
+        state, host, port = server
+        now = time.time()
+        # Both inside the tier-0 hour so neither depends on tier-1 aggregation.
+        state.record_tick(
+            now_unix=now - 600, samples={"system.ram_used_percent": _make_sample(1.0)}
+        )
+        state.record_tick(
+            now_unix=now - 10, samples={"system.ram_used_percent": _make_sample(2.0)}
+        )
+        _, data = _get(host, port, f"/signals?since={now - 60}&hours=1")
+        values = [v for _, v in data["history"]["system.ram_used_percent"]]
+        assert 1.0 in values and 2.0 in values, f"hours should override since; got {values}"
+
+        _, narrow = _get(host, port, f"/signals?since={now - 60}")
+        narrow_values = [v for _, v in narrow["history"]["system.ram_used_percent"]]
+        assert 1.0 not in narrow_values, f"without hours, since should filter; got {narrow_values}"
+
 
 # ---------------------------------------------------------------------------
 # /rules

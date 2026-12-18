@@ -5,6 +5,7 @@ import type { RulesSnapshot, SignalHistorySnapshot } from "../lib/api";
 import { usePolling } from "../lib/hooks";
 import {
   formatBytes,
+  formatDateTimeShort,
   formatTimeOfDay,
   MEAN_LINE_WIDTH_RATIO,
   rollingAverage,
@@ -123,10 +124,6 @@ export default function SignalDetailScreen({ signal, rules, onBack, refreshGen }
         </button>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold truncate">{signalDisplayName(signal)}</div>
-          <div className="text-[10px] font-mono text-[var(--color-text-tertiary)] truncate">
-            {signal}
-            {data?.source && <> · source: {data.source}</>}
-          </div>
         </div>
         <div className="flex gap-1">
           {RANGE_OPTIONS.map((r, i) => (
@@ -562,7 +559,7 @@ export function DetailChart({
 }
 
 /** Hover: the raw value and the rolling average there (user 2026-12-01),
-    plus the time of day in small print (the 6 h / 24 h views need it). */
+    plus date and time in small print (a 24 h view straddles midnight). */
 function DetailHoverTooltip({
   ts,
   value,
@@ -596,7 +593,7 @@ function DetailHoverTooltip({
       {avg && (
         <div className="text-[var(--color-text-secondary)]">avg <span className="font-semibold">{fmt(avg.value)}</span></div>
       )}
-      <div className="text-[9px] text-[var(--color-text-tertiary)]">{formatTimeOfDay(ts)}</div>
+      <div className="text-[9px] text-[var(--color-text-tertiary)]">{formatDateTimeShort(ts)}</div>
     </div>
   );
 }

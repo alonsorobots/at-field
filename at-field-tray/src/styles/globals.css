@@ -10,7 +10,7 @@
 @import "tailwindcss";
 
 @theme {
-  /* ── Default palette = "Tokyo-3" theme (lifted from VideoBricks) ────
+  /* ── Base palette = "Tokyo-3" theme (lifted from VideoBricks) ───────
      These values feed Tailwind's utility generator AND the runtime CSS
      vars. Each Eva theme below overrides the same variables at
      :root[data-theme="..."], which lets us swap palettes without
@@ -62,7 +62,8 @@
  * with the new variable values on the next style flush.
  * ───────────────────────────────────────────────────────────────────── */
 
-/* "Tokyo-3" -- the default. Same colors as the @theme block above, but
+/* "Tokyo-3". Same colors as the @theme block above (the pre-JS fallback;
+   the default the app applies at boot is EVA-01, see lib/theme.ts), but
    re-stated explicitly so the picker can highlight it as the active
    choice and so the font/bloom overrides further down the file can
    target this selector (they need to override the HUD-font + halo

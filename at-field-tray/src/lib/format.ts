@@ -410,6 +410,15 @@ export function formatTimeOfDay(unixSeconds: number): string {
   });
 }
 
+/** Hover label, e.g. "Dec 17 10:25:54 PM". The date matters because a 24 h
+    window straddles midnight; the year is dropped because history never
+    reaches back more than a day. */
+export function formatDateTimeShort(unixSeconds: number): string {
+  const d = new Date(unixSeconds * 1000);
+  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${date} ${formatTimeOfDay(unixSeconds)}`;
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Brand color ramp
 // ─────────────────────────────────────────────────────────────────────

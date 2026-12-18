@@ -60,17 +60,14 @@ export default function StatusHeader({ status, health, onRefresh }: Props) {
               {STATUS_LABEL[status].toUpperCase()}
             </span>
           </div>
-          <div className="text-[11px] text-[var(--color-text-tertiary)] truncate">
-            {health ? (
-              <>
-                {health.mode === "observe-only" ? "OBSERVE-ONLY" : "armed"} · v{health.version} ·{" "}
-                {health.tick_count} ticks
-                {health.heartbeat_age_s != null && ` · last ${health.heartbeat_age_s.toFixed(1)}s ago`}
-              </>
-            ) : (
-              "connecting…"
-            )}
-          </div>
+          {/* Only the states that change what the watchdog will do (user
+              2026-12-17: drop version / ticks / heartbeat). Observe-only
+              means nothing gets killed, which must never be silent. */}
+          {(!health || health.mode === "observe-only") && (
+            <div className="text-[11px] text-[var(--color-text-tertiary)] truncate">
+              {health ? "OBSERVE-ONLY" : "connecting…"}
+            </div>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2">

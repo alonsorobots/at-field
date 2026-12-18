@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import Sparkline from "../src/components/Sparkline";
 import { ProcessMemoryChart } from "../src/components/ProcessMemoryPanel";
 import { DetailChart } from "../src/screens/SignalDetailScreen";
-import { DETAIL_RAW_TEAL_MIX, tealShift } from "../src/lib/format";
+import { DETAIL_RAW_TEAL_MIX, formatDateTimeShort, tealShift } from "../src/lib/format";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -198,6 +198,35 @@ describe("average styling + hover (user 2026-12-01: 50 %, glow, hover = real vs 
     expect(rows[0]).toMatch(/^real \d+\.\d$/);
     expect(rows[1]).toMatch(/^avg \d+\.\d$/);
     expect(tip.textContent).not.toMatch(/threshold|ago|min avg|s avg/);
+  });
+
+  it("tile hover adds a tiny date + time when the samples carry real timestamps", () => {
+    const t0 = 1_797_570_000; // 2026-12-17
+    const real = series.map((p, i) => ({ ts: t0 + i, value: p.value }));
+    const el = render(<Sparkline values={real} formatValue={(v) => v.toFixed(1)} />);
+    hoverAt(el.querySelector("svg")!, 0.5);
+    const tip = el.querySelector('[data-testid="hover-tooltip"]') as HTMLElement;
+    const rows = [...tip.children];
+    expect(rows).toHaveLength(3);
+    expect(rows[2].textContent).toBe(formatDateTimeShort(t0 + 60));
+    expect(rows[2].className).toContain("text-[9px]");
+  });
+
+  it("tile x is time, not index: a spliced 24 h series gives the last hour its share", () => {
+    // 23 h of 60 s means, then the newest hour at 1 Hz -- the /signals?hours=24 shape.
+    const t0 = 1_797_570_000;
+    const pts: { ts: number; value: number }[] = [];
+    for (let t = t0; t < t0 + 23 * 3600; t += 60) pts.push({ ts: t, value: 50 });
+    const hourStart = pts.length;
+    for (let t = t0 + 23 * 3600; t <= t0 + 24 * 3600; t++) pts.push({ ts: t, value: 60 });
+    const el = render(<Sparkline values={pts} width={240} />);
+    const raw = [...el.querySelectorAll("polyline")].find((l) => !l.getAttribute("data-testid"))!;
+    const xs = raw.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    // 23/24 of the way across, not hourStart/length (~0.21) of the way.
+    expect(xs[hourStart] / 240).toBeCloseTo(23 / 24, 2);
+    hoverAt(el.querySelector("svg")!, 0.5);
+    const tip = el.querySelector('[data-testid="hover-tooltip"]') as HTMLElement;
+    expect(tip.children[2].textContent).toBe(formatDateTimeShort(t0 + 12 * 3600));
   });
 
   it("detail hover shows 'real', 'avg' and only a tiny time", () => {

@@ -7,6 +7,7 @@ import {
   rollingAverage,
   tealShift,
   AVG_GLOW_STD,
+  formatDateTimeShort,
 } from "../lib/format";
 
 interface Point {
@@ -51,8 +52,8 @@ interface Props {
  * The path is normalized into a 0..1 coordinate space then scaled to the
  * SVG viewBox so re-renders never need to recompute pixel coords.
  *
- * Hover behavior: on mousemove we map the pointer's X to the nearest
- * sample index (constant-time given uniform xStep) and show a vertical
+ * Hover behavior: on mousemove we map the pointer's X to a time and
+ * binary-search the nearest sample, then show a vertical
  * crosshair plus a value tooltip. We use SVG-native `<title>` as a
  * simple fallback for accessibility and let the React tooltip layer
  * handle the rich version.
@@ -162,18 +163,23 @@ export default function Sparkline({
     lo -= 1;
   }
   const range = hi - lo;
-  const xStep = width / (points.length - 1);
+  // X is time, not index. The 6 h / 24 h windows splice three density tiers
+  // (1 s, 10 s, 60 s), so spacing by index would hand the newest hour more
+  // than half the tile. Flat-values callers get ts = index, i.e. even spacing.
+  const ts0 = points[0].ts;
+  const tSpan = Math.max(1e-9, points[points.length - 1].ts - ts0);
+  const xAt = (i: number) => ((points[i].ts - ts0) / tSpan) * width;
   const yFor = (v: number) => height - ((v - lo) / range) * height;
 
   const polyPoints = points
-    .map((p, i) => `${(i * xStep).toFixed(1)},${yFor(p.value).toFixed(1)}`)
+    .map((p, i) => `${xAt(i).toFixed(1)},${yFor(p.value).toFixed(1)}`)
     .join(" ");
 
   // Close the line down to the baseline to fill the area underneath. The
   // filled mass is the single biggest readability fix: a low signal reads
   // as "the data sits down here" and is unmistakable from the thin, dashed,
   // floating trigger line.
-  const lastX = (points.length - 1) * xStep;
+  const lastX = xAt(points.length - 1);
 
   // Centred rolling average (time-weighted, ~1 min; see rollingAverage).
   // Same length/order as `points` when every value is finite, so it shares
@@ -181,7 +187,7 @@ export default function Sparkline({
   const roll = rollingAverage(points.map((p) => [p.ts, p.value] as const));
   const rollPoints =
     roll.length === points.length
-      ? roll.map((r, i) => `${(i * xStep).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")
+      ? roll.map((r, i) => `${xAt(i).toFixed(1)},${yFor(r.value).toFixed(1)}`).join(" ")
       : null;
   const areaPoints = `${polyPoints} ${lastX.toFixed(1)},${height} 0,${height}`;
 
@@ -194,16 +200,25 @@ export default function Sparkline({
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    // Clamp pointer to viewBox space, then snap to nearest sample.
+    // Pointer -> time, then snap to the nearest sample by binary search.
     const xVB = ((e.clientX - rect.left) / rect.width) * width;
-    const idx = Math.round(xVB / xStep);
-    setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
+    const target = ts0 + (xVB / width) * tSpan;
+    let l = 0;
+    let r = points.length - 1;
+    while (l < r) {
+      const mid = (l + r) >> 1;
+      if (points[mid].ts < target) l = mid + 1;
+      else r = mid;
+    }
+    if (l > 0 && target - points[l - 1].ts < points[l].ts - target) l -= 1;
+    setHoverIdx(l);
   };
 
   const handleLeave = () => setHoverIdx(null);
 
-  const hover = hoverIdx != null ? points[hoverIdx] : null;
-  const hoverX = hoverIdx != null ? hoverIdx * xStep : null;
+  // `?? null`: the index can outlive a shorter series (range switched under the cursor).
+  const hover = hoverIdx != null ? points[hoverIdx] ?? null : null;
+  const hoverX = hover != null ? xAt(hoverIdx!) : null;
   const hoverY = hover != null ? yFor(hover.value) : null;
 
   // Use a vertical plasma gradient as the stroke unless the caller
@@ -391,6 +406,7 @@ export default function Sparkline({
           x={hoverX! / width}
           real={hover.value}
           avg={roll.length === points.length ? roll[hoverIdx!].value : undefined}
+          ts={hover.ts}
           formatValue={formatValue}
         />
       )}
@@ -398,17 +414,19 @@ export default function Sparkline({
   );
 }
 
-/** Hover: just the two numbers (user 2026-12-01) -- the raw value at that
-    point and the rolling average there. */
+/** Hover: the raw value and the rolling average there (user 2026-12-01),
+    plus the sample's date and time in small print (user 2026-12-17). */
 function SparklineTooltip({
   x,
   real,
   avg,
+  ts,
   formatValue,
 }: {
   x: number; // 0..1 fraction across the sparkline
   real: number;
   avg?: number;
+  ts: number;
   formatValue?: (v: number) => string;
 }) {
   // Anchor toward whichever side of the sparkline the cursor's NOT on so
@@ -431,6 +449,10 @@ function SparklineTooltip({
       <div>real <span className="font-semibold">{fmt(real)}</span></div>
       {avg != null && (
         <div className="text-[var(--color-text-secondary)]">avg <span className="font-semibold">{fmt(avg)}</span></div>
+      )}
+      {/* Flat-values callers index by position; 3 is not "Jan 1 1970". */}
+      {ts > 1e9 && (
+        <div className="text-[9px] text-[var(--color-text-tertiary)]">{formatDateTimeShort(ts)}</div>
       )}
     </div>
   );

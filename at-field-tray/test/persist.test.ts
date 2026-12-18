@@ -66,6 +66,12 @@ describe("theme survives a restart whose localStorage lost the write (Demeter 20
     expect(window.localStorage.getItem("atfield.signal_order")).toBeNull();
   });
 
+  it("nobody has picked a theme: EVA-01 (user 2026-12-17)", () => {
+    expect(getTheme()).toBe("eva-01");
+    window.localStorage.setItem("atfield.theme", "tokyo-3");
+    expect(getTheme()).toBe("tokyo-3"); // an explicit pick still wins
+  });
+
   it("without Tauri it is plain localStorage and never throws", async () => {
     delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     setTheme("eva-03");
